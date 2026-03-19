@@ -58,8 +58,14 @@
 
   <body>
     <?php
-    // Detect current page for menu active/open state
-    $rawController = strtolower(trim($_GET['controller'] ?? 'payrollupload'));
+    // Detect current page for menu active/open state.
+    // When navigating via direct file links (no ?controller= param), derive the
+    // page name from the folder in the URL path instead.
+    if (isset($_GET['controller']) && $_GET['controller'] !== '') {
+        $rawController = strtolower(trim($_GET['controller']));
+    } else {
+        $rawController = strtolower(basename(dirname($_SERVER['PHP_SELF'])));
+    }
     $currentPage = ($rawController === 'employee') ? 'employeecode' : $rawController;
     $masterDataPages = ['companycode', 'costcenter', 'counter', 'profitcenter', 'glaccounts', 'employeecode', 'category'];
     $isMasterDataPage = in_array($currentPage, $masterDataPages);
@@ -263,5 +269,3 @@
             <!-- Content -->
 
             <div class="container-xxl flex-grow-1 container-p-y">
-              
-          
