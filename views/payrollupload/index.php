@@ -141,34 +141,6 @@
   .pu-grand-total-label { font-size: .8125rem; font-weight: 700; color: #566a7f; }
   .pu-grand-total-val { font-size: .9375rem; font-weight: 700; color: #696cff; font-family: monospace; }
 
-  /* DataTable controls — Sneat style */
-  #payrollTable_filter input {
-    border: 1px solid rgba(67,89,113,.2); border-radius: .375rem;
-    padding: .375rem .75rem; font-size: .8125rem; color: #566a7f;
-    outline: none; width: 220px;
-  }
-  #payrollTable_filter input:focus { border-color: #696cff; box-shadow: 0 0 0 .2rem rgba(105,108,255,.15); }
-  #payrollTable_length select {
-    border: 1px solid rgba(67,89,113,.2); border-radius: .375rem;
-    padding: .3rem .5rem; font-size: .8125rem; color: #566a7f;
-    margin: 0 .35rem;
-  }
-  #payrollTable_info { font-size: .8125rem; color: #a1acb8; }
-  #payrollTable_paginate .paginate_button {
-    border-radius: .25rem !important; font-size: .8125rem;
-    padding: .25rem .5rem !important; margin: 0 2px;
-    border: 1px solid transparent !important;
-  }
-  #payrollTable_paginate .paginate_button.current,
-  #payrollTable_paginate .paginate_button.current:hover {
-    background: #696cff !important; color: #fff !important;
-    border-color: #696cff !important;
-  }
-  #payrollTable_paginate .paginate_button:hover:not(.current):not(.disabled) {
-    background: rgba(105,108,255,.1) !important; color: #696cff !important;
-    border-color: rgba(105,108,255,.3) !important;
-  }
-  #payrollTable_paginate .paginate_button.disabled { color: #c7cde0 !important; cursor: default; }
 </style>
 
 <div class="row">
