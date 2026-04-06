@@ -1,25 +1,106 @@
 // main.js
+window.APP_BASE_PATH = window.APP_BASE_PATH || '/ap_payroll';
+
+window.appUrl = function (path) {
+    const base = (window.APP_BASE_PATH || '/ap_payroll').replace(/\/$/, '');
+    const cleanPath = String(path || '').replace(/^\//, '');
+    return `${base}/${cleanPath}`;
+};
+
+window.normalizeLegacyUrl = function (url) {
+    if (typeof url !== 'string' || url === '') return url;
+
+    if (/^(\.\.\/){2}index\.php/i.test(url)) {
+        return url.replace(/^(\.\.\/){2}index\.php/i, window.appUrl('index.php'));
+    }
+
+    if (/^(\.\.\/){2}views\/login\/index\.php/i.test(url)) {
+        return url.replace(/^(\.\.\/){2}views\/login\/index\.php/i, window.appUrl('views/login/index.php'));
+    }
+
+    if (/^\/apas\//i.test(url)) {
+        return url.replace(/^\/apas\//i, window.appUrl(''));
+    }
+
+    return url;
+};
+
+$.ajaxPrefilter(function (options) {
+    options.url = window.normalizeLegacyUrl(options.url);
+});
+
+window.shouldEnableSelect2 = function ($select) {
+    if (!$select || !$select.length) return false;
+    if (typeof $.fn.select2 !== 'function') return false;
+    if ($select.hasClass('select2-hidden-accessible')) return false;
+    if ($select.data('select2') || $select.data('select2Disabled')) return false;
+    if ($select.is('[data-select2="off"]')) return false;
+    if ($select.closest('.dataTables_length, .dt-length, .dt-search, .select2-container').length) return false;
+    return true;
+};
+
+window.initSelect2Dropdowns = function (context) {
+    if (typeof $.fn.select2 !== 'function') return;
+
+    const $context = context ? $(context) : $(document);
+    const $selects = $context.is('select')
+        ? $context
+        : $context.find('select');
+
+    $selects.each(function () {
+        const $select = $(this);
+        if (!window.shouldEnableSelect2($select)) return;
+
+        const $modal = $select.closest('.modal');
+        const placeholderAttr = $select.attr('placeholder') || $select.data('placeholder');
+        const isMultiple = $select.prop('multiple');
+
+        $select.select2({
+            theme: 'bootstrap-5',
+            width: 'resolve',
+            dropdownAutoWidth: true,
+            dropdownParent: $modal.length ? $modal : $(document.body),
+            placeholder: placeholderAttr || (isMultiple ? 'Select option(s)' : 'Search or select...'),
+            allowClear: !$select.prop('required') && $select.find('option[value=""]').length > 0,
+            minimumResultsForSearch: 0
+        });
+    });
+};
+
+$(document).on('click', '#logoutLink', function () {
+    localStorage.removeItem('login_info');
+});
+
+$(document).on('shown.bs.modal', '.modal', function () {
+    window.initSelect2Dropdowns(this);
+});
+
 $(document).ready(function () {
 window.RedirectedPage = function () {
     let loginInfoRaw = localStorage.getItem("login_info");
     let loginInfo = loginInfoRaw ? JSON.parse(loginInfoRaw) : null;
 
     let fullPath = window.location.href.toLowerCase();
-    let baseIndex = fullPath.indexOf("/apas/");
+    let appBase = (window.APP_BASE_PATH || '/ap_payroll').toLowerCase();
+    let baseIndex = fullPath.indexOf(appBase + "/");
     let relativePath = baseIndex !== -1 ? fullPath.substring(baseIndex) : fullPath;
 
-    let isLoginPage = relativePath.includes("/views/login/index.php");
+    let isLoginPage = relativePath.includes("/views/login/index.php")
+        || relativePath.includes("/index.php?controller=login");
 
     let protectedPages = [
-        "/index.php?controller=uploadpayrollreport",
         "/index.php?controller=companycode",
-        "/index.php?controller=profitcenter",
         "/index.php?controller=costcenter",
+        "/index.php?controller=counter",
+        "/index.php?controller=profitcenter",
+        "/index.php?controller=glaccounts",
+        "/index.php?controller=employeecode",
+        "/index.php?controller=category",
     ];
 
-    if (loginInfo && loginInfoRaw.user.data) {
+    if (loginInfo && loginInfo.user_data) {
         if (isLoginPage && loginInfo.remember === true) {
-            window.location.href = "/apas/index.php?controller=uploadpayrollreport";
+            window.location.href = window.appUrl("index.php");
             return ;
         }
     }
@@ -34,7 +115,7 @@ window.RedirectedPage = function () {
             }
         } 
         else if (protectedPages.some(p => relativePath.includes(p))) {
-            window.location.href = "/apas/views/login/index.php";
+            window.location.href = window.appUrl("index.php?controller=login");
         }
     }
 };
@@ -43,6 +124,27 @@ window.RedirectedPage = function () {
 //     window.RedirectedPage();
 
 // });
+
+    window.initSelect2Dropdowns(document);
+
+    if ('MutationObserver' in window && document.body) {
+        const selectObserver = new MutationObserver(function (mutations) {
+            mutations.forEach(function (mutation) {
+                mutation.addedNodes.forEach(function (node) {
+                    if (!(node instanceof HTMLElement)) return;
+                    if (node.matches('select')) {
+                        window.initSelect2Dropdowns(node);
+                        return;
+                    }
+                    if (node.querySelectorAll) {
+                        window.initSelect2Dropdowns(node);
+                    }
+                });
+            });
+        });
+
+        selectObserver.observe(document.body, { childList: true, subtree: true });
+    }
 });
 
 // Time label generator

@@ -1,4 +1,4 @@
-<?php include_once '../layout/header.php'; ?>
+<?php include_once __DIR__ . '/../layout/header.php'; ?>
 
 <style>
   /* ── Sneat-native overrides only ───────────────────────── */
@@ -65,6 +65,20 @@
     border-color: #696cff;
     background: rgba(105,108,255,.04);
   }
+  .pu-drop-zone.drop-error {
+    border-color: #ff3e1d !important;
+    background: rgba(255,62,29,.05) !important;
+    animation: pu-shake .35s ease;
+  }
+  .pu-drop-zone.drop-error .drop-icon,
+  .pu-drop-zone.drop-error h6 { color: #ff3e1d !important; }
+  @keyframes pu-shake {
+    0%,100% { transform: translateX(0); }
+    20%      { transform: translateX(-6px); }
+    40%      { transform: translateX(6px); }
+    60%      { transform: translateX(-4px); }
+    80%      { transform: translateX(4px); }
+  }
   .pu-drop-zone .drop-icon { font-size: 2.5rem; color: #696cff; display: block; margin-bottom: .75rem; }
   .pu-drop-zone h6 { font-weight: 600; color: #566a7f; margin-bottom: .25rem; }
   .pu-drop-zone .drop-sub { font-size: .8125rem; color: #a1acb8; margin-bottom: 1rem; }
@@ -76,6 +90,23 @@
     border-radius: .375rem;
     background: #fff;
     margin-bottom: .5rem;
+    transition: border-color .2s, background .2s;
+  }
+  .pu-file-item.border-danger {
+    border-color: #ff3e1d !important;
+    background: rgba(255,62,29,.04) !important;
+  }
+  .pu-file-item.border-success {
+    border-color: #28c76f !important;
+    background: rgba(40,199,111,.04) !important;
+  }
+  .pu-file-error-msg {
+    font-size: .75rem;
+    color: #ff3e1d;
+    margin-top: .2rem;
+    display: flex;
+    align-items: center;
+    gap: .25rem;
   }
   .pu-file-item-icon {
     width: 2.25rem; height: 2.25rem; border-radius: .375rem;
@@ -235,32 +266,70 @@
           <p class="pu-empty-sub">Upload one or more Excel files to begin parsing and review.</p>
         </div>
 
-        <!-- DataTable -->
+        <!-- Tabbed tables -->
         <div id="payrollTableContainer" class="d-none">
-          <div class="table-responsive">
-            <table id="payrollTable" class="table table-hover table-bordered align-middle"
-                   style="font-size:.875rem;">
-              <thead class="table-light">
-                <tr>
-                  <th style="width:36px;"></th>
-                  <th>Department</th>
-                  <th>Cost Center</th>
-                  <th class="text-center">Manning</th>
-                  <th class="text-end">Gross Income</th>
-                  <th class="text-end">Total Deductions</th>
-                  <th class="text-end">Net Pay</th>
-                </tr>
-              </thead>
-              <!-- tbody rows are rendered by payrollupload.js
-                   Each main row gets a .pu-acc-row sibling with:
-                   - One .pu-cat-section per DB category (type: income|deduction|benefit|other)
-                   - Items listed vertically inside each section
-                   - A .pu-grand-total div at the bottom
-              -->
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
+
+          <!-- Tab nav -->
+          <ul class="nav nav-tabs mb-3" id="payrollSheetTabs" role="tablist">
+            <li class="nav-item" role="presentation">
+              <button class="nav-link active" id="tab-register-btn"
+                      data-bs-toggle="tab" data-bs-target="#tab-register"
+                      type="button" role="tab">
+                <i class="bx bx-table me-1"></i> Payroll Register
+              </button>
+            </li>
+            <li class="nav-item" role="presentation">
+              <button class="nav-link" id="tab-deductions-btn"
+                      data-bs-toggle="tab" data-bs-target="#tab-deductions"
+                      type="button" role="tab">
+                <i class="bx bx-receipt me-1"></i> Deduction Register
+              </button>
+            </li>
+          </ul>
+
+          <div class="tab-content">
+
+            <!-- Sheet 1: Payroll Register -->
+            <div class="tab-pane fade show active" id="tab-register" role="tabpanel">
+              <div class="table-responsive">
+                <table id="payrollTable" class="table table-hover table-bordered align-middle"
+                       style="font-size:.875rem; width:100%;">
+                  <thead class="table-light">
+                    <tr>
+                      <th style="width:36px;"></th>
+                      <th>Department</th>
+                      <th>Cost Center</th>
+                      <th class="text-center">Manning</th>
+                      <th class="text-end">Gross Income</th>
+                      <th class="text-end">Total Deductions</th>
+                      <th class="text-end">Net Pay</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Sheet 2: Deduction Register -->
+            <div class="tab-pane fade" id="tab-deductions" role="tabpanel">
+              <div class="table-responsive">
+                <table id="deductionTable" class="table table-hover table-bordered align-middle"
+                       style="font-size:.875rem; width:100%;">
+                  <thead class="table-light">
+                    <tr>
+                      <th style="width:36px;"></th>
+                      <th>Employee ID</th>
+                      <th>Name</th>
+                      <th class="text-end">Total Deductions</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+          </div><!-- /tab-content -->
+        </div><!-- /payrollTableContainer -->
 
         <!-- Submit Strip -->
         <div id="submitSection" class="d-none pu-submit-strip">
@@ -268,9 +337,14 @@
             <i class="bx bx-check-circle text-success me-1"></i>
             Ready to process <strong id="totalFilesCount">0</strong> file(s)
           </p>
-          <button class="btn btn-success" id="submitAllBtn">
-            <i class="bx bx-check-circle me-1"></i>Submit for Processing
-          </button>
+          <div class="d-flex gap-2 flex-wrap">
+            <button class="btn btn-outline-primary" id="sendTestMailBtn" data-test-email="<?php echo htmlspecialchars((string)($_ENV['MAIL_OVERRIDE_TO'] ?? getenv('MAIL_OVERRIDE_TO') ?: ''), ENT_QUOTES); ?>">
+              <i class="bx bx-envelope me-1"></i>Send Test Email
+            </button>
+            <button class="btn btn-success" id="submitAllBtn">
+              <i class="bx bx-check-circle me-1"></i>Submit for Processing
+            </button>
+          </div>
         </div>
 
       </div><!-- /card-body -->
@@ -338,5 +412,5 @@
   </div>
 </div>
 
-<script src="../../assets/js/payroll/payrollupload.js"></script>
-<?php include_once '../layout/footer.php'; ?>
+<script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/js/payroll/payrollupload.js"></script>
+<?php include_once __DIR__ . '/../layout/footer.php'; ?>

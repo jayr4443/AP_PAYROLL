@@ -1,10 +1,58 @@
+<?php
+if (!isset($_ENV['APP_URL'])) {
+    require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+    Dotenv\Dotenv::createImmutable(dirname(__DIR__, 2))->safeLoad();
+}
+require_once dirname(__DIR__, 2) . '/core/AccessControl.php';
+
+$appUrl = $_ENV['APP_URL'] ?? getenv('APP_URL') ?: '';
+$appBasePath = rtrim((string)(parse_url($appUrl, PHP_URL_PATH) ?: ''), '/');
+
+if ($appBasePath === '') {
+    $scriptName = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
+    if (preg_match('#^(.*?/ap_payroll)(?:/|$)#i', $scriptName, $m)) {
+        $appBasePath = $m[1];
+    } else {
+        $appBasePath = '/ap_payroll';
+    }
+}
+
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+if (empty($_SESSION['user'])) {
+    header('Location: ' . $appBasePath . '/index.php?controller=login');
+    exit;
+}
+
+$rawController = isset($_GET['controller']) && $_GET['controller'] !== ''
+    ? strtolower(trim($_GET['controller']))
+    : strtolower(basename(dirname($_SERVER['PHP_SELF'])));
+$currentPage = ($rawController === 'employee') ? 'employeecode' : $rawController;
+
+if (!AccessControl::canAccessController($_SESSION['user'], $currentPage)) {
+    header('Location: ' . $appBasePath . '/index.php?controller=' . AccessControl::getLandingController($_SESSION['user']));
+    exit;
+}
+
+$currentUserName = trim((string)($_SESSION['user']['fullname'] ?? $_SESSION['user']['username'] ?? 'User'));
+$currentUserMeta = trim(implode(' | ', array_filter([
+    (string)($_SESSION['user']['department'] ?? ''),
+    (string)($_SESSION['user']['access_level_label'] ?? ''),
+])));
+$canUpload = AccessControl::canAccessController($_SESSION['user'], 'payrollupload');
+$canGenerate = AccessControl::canAccessController($_SESSION['user'], 'payrollreport');
+$canAdmin = AccessControl::canAccessController($_SESSION['user'], 'companycode');
+$landingController = AccessControl::getLandingController($_SESSION['user']);
+?>
 <!DOCTYPE html>
 <html
   lang="en"
   class="light-style layout-menu-fixed"
   dir="ltr"
   data-theme="theme-default"
-  data-assets-path="../../assets/"
+  data-assets-path="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/"
   data-template="vertical-menu-template-free"
 >
   <head>
@@ -19,7 +67,7 @@
     <meta name="description" content="" />
 
     <!-- Favicon -->
-    <link rel="icon" type="image/x-icon" href="../../assets/img/favicon/favicon.ico" />
+    <link rel="icon" type="image/x-icon" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/img/favicon/favicon.ico" />
 
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -33,41 +81,33 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css" />
     
     <!-- Icons. Uncomment required icon fonts -->
-    <link rel="stylesheet" href="../../assets/vendor/fonts/boxicons.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/fonts/boxicons.css" />
 
     <!-- Core CSS -->
-    <link rel="stylesheet" href="../../assets/vendor/css/core.css" class="template-customizer-core-css" />
-    <link rel="stylesheet" href="../../assets/vendor/css/theme-default.css" class="template-customizer-theme-css" />
-    <link rel="stylesheet" href="../../assets/css/demo.css" />
-    <link rel="stylesheet" href="../../assets/css/add.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/css/core.css" class="template-customizer-core-css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/css/theme-default.css" class="template-customizer-theme-css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/css/demo.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/css/add.css" />
 
     <!-- Vendors CSS -->
-    <link rel="stylesheet" href="../../assets/vendor/libs/perfect-scrollbar/perfect-scrollbar.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/libs/perfect-scrollbar/perfect-scrollbar.css" />
 
     <!-- Page CSS -->
 
     <!-- Helpers -->
-    <script src="../../assets/vendor/js/helpers.js"></script>
+    <script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/js/helpers.js"></script>
 
     <!--! Template customizer & Theme config files MUST be included after core stylesheets and helpers.js in the <head> section -->
     <!--? Config:  Mandatory theme config file contain global vars & default theme options, Set your preferred theme option in this file.  -->
-    <script src="../../assets/js/sneat/config.js"></script>
+    <script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/js/sneat/config.js"></script>
+    <script>window.APP_BASE_PATH = <?php echo json_encode($appBasePath); ?>;</script>
     
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
   </head>
 
   <body>
     <?php
-    // Detect current page for menu active/open state.
-    // When navigating via direct file links (no ?controller= param), derive the
-    // page name from the folder in the URL path instead.
-    if (isset($_GET['controller']) && $_GET['controller'] !== '') {
-        $rawController = strtolower(trim($_GET['controller']));
-    } else {
-        $rawController = strtolower(basename(dirname($_SERVER['PHP_SELF'])));
-    }
-    $currentPage = ($rawController === 'employee') ? 'employeecode' : $rawController;
-    $masterDataPages = ['companycode', 'costcenter', 'counter', 'profitcenter', 'glaccounts', 'employeecode', 'category'];
+    $masterDataPages = ['companycode', 'costcenter', 'counter', 'profitcenter', 'glaccounts', 'employeecode', 'category', 'useraccess'];
     $isMasterDataPage = in_array($currentPage, $masterDataPages);
     ?>
     <!-- Layout wrapper -->
@@ -77,7 +117,7 @@
 
         <aside id="layout-menu" class="layout-menu menu-vertical menu bg-menu-theme">
           <div class="app-brand demo">
-            <a href="../uploadReport/index.php" class="app-brand-link">
+            <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=<?php echo htmlspecialchars($landingController, ENT_QUOTES); ?>" class="app-brand-link">
               <span class="app-brand-logo demo">
                 <svg
                   width="25"
@@ -144,14 +184,34 @@
           <div class="menu-inner-shadow"></div>
 
           <ul class="menu-inner py-1">
-            <!-- Dashboard -->
+            <!-- Upload Report -->
+            <?php if ($canUpload): ?>
             <li class="menu-item<?php echo ($currentPage === 'payrollupload') ? ' active' : ''; ?>">
-              <a href="../payrollupload/index.php" class="menu-link">
+              <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=payrollupload" class="menu-link">
                 <i class="menu-icon tf-icons bx bx-collection"></i>
                 <div data-i18n="Upload">Upload Report</div>
               </a>
             </li>
+            <?php endif; ?>
 
+            <!-- Generate Report -->
+            <?php if ($canGenerate): ?>
+            <li class="menu-item<?php echo ($currentPage === 'payrollreport') ? ' active' : ''; ?>">
+              <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=payrollreport" class="menu-link">
+                <i class="menu-icon tf-icons bx bx-file-export"></i>
+                <div data-i18n="Generate Report">Generate Report</div>
+              </a>
+            </li>
+
+            <li class="menu-item<?php echo ($currentPage === 'accrual') ? ' active' : ''; ?>">
+              <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=accrual" class="menu-link">
+                <i class="menu-icon tf-icons bx bx-receipt"></i>
+                <div data-i18n="Accrual Report">Accrual Report</div>
+              </a>
+            </li>
+            <?php endif; ?>
+
+            <?php if ($canAdmin): ?>
             <li class="menu-header small text-uppercase">
               <span class="menu-header-text">UTILITIES</span>
             </li>
@@ -162,44 +222,51 @@
               </a>
               <ul class="menu-sub">
                 <li class="menu-item<?php echo ($currentPage === 'companycode') ? ' active' : ''; ?>">
-                  <a href="../companycode/index.php" class="menu-link">
+                  <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=companycode" class="menu-link">
                     <div data-i18n="Company Code">Company Code</div>
                   </a>
                 </li>
                 <li class="menu-item<?php echo ($currentPage === 'costcenter') ? ' active' : ''; ?>">
-                  <a href="../costcenter/index.php" class="menu-link">
+                  <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=costcenter" class="menu-link">
                     <div data-i18n="Cost Center">Cost Center</div>
                   </a>
                 </li>
                 <li class="menu-item<?php echo ($currentPage === 'counter') ? ' active' : ''; ?>">
-                  <a href="../counter/index.php" class="menu-link">
+                  <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=counter" class="menu-link">
                     <div data-i18n="Counter">Counter</div>
                   </a>
                 </li>
                 <li class="menu-item<?php echo ($currentPage === 'profitcenter') ? ' active' : ''; ?>">
-                  <a href="../profitcenter/index.php" class="menu-link">
+                  <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=profitcenter" class="menu-link">
                     <div data-i18n="Profit Center">Profit Center</div>
                   </a>
                 </li>
                 <li class="menu-item<?php echo ($currentPage === 'glaccounts') ? ' active' : ''; ?>">
-                  <a href="../glaccounts/index.php" class="menu-link">
+                  <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=glaccounts" class="menu-link">
                     <div data-i18n="GL Account">GL Account</div>
                   </a>
                 </li>
 
                 <li class="menu-item<?php echo ($currentPage === 'employeecode') ? ' active' : ''; ?>">
-                  <a href="../employeecode/index.php" class="menu-link">
+                  <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=employeecode" class="menu-link">
                     <div data-i18n="Users">Users</div>
                   </a>
                 </li>
 
                 <li class="menu-item<?php echo ($currentPage === 'category') ? ' active' : ''; ?>">
-                  <a href="../category/index.php" class="menu-link">
+                  <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=category" class="menu-link">
                     <div data-i18n="Category">Category</div>
+                  </a>
+                </li>
+
+                <li class="menu-item<?php echo ($currentPage === 'useraccess') ? ' active' : ''; ?>">
+                  <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=useraccess" class="menu-link">
+                    <div data-i18n="User Access">User Access</div>
                   </a>
                 </li>
               </ul>
             </li>
+            <?php endif; ?>
           </ul>
         </aside>
         <!-- / Menu -->
@@ -222,7 +289,7 @@
                     <li class="nav-item navbar-dropdown dropdown-user dropdown me-3">
                     <a class="nav-link dropdown-toggle hide-arrow" href="javascript:void(0);" data-bs-toggle="dropdown">
                         <div class="avatar">
-                        <img src="../../assets/img/avatars/1.png" alt class="w-px-40 h-auto rounded-circle" />
+                        <img src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/img/avatars/1.png" alt class="w-px-40 h-auto rounded-circle" />
                         </div>
                     </a>
                     <ul class="dropdown-menu dropdown-menu-end">
@@ -231,12 +298,12 @@
                             <div class="d-flex">
                             <div class="flex-shrink-0 me-3">
                                 <div class="avatar">
-                                <img src="../../assets/img/avatars/1.png" alt class="w-px-40 h-auto rounded-circle" />
+                                <img src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/img/avatars/1.png" alt class="w-px-40 h-auto rounded-circle" />
                                 </div>
                             </div>
                             <div class="flex-grow-1">
-                                <span class="fw-semibold d-block">John Doe</span>
-                                <small class="text-muted">Admin</small>
+                                <span class="fw-semibold d-block"><?php echo htmlspecialchars($currentUserName, ENT_QUOTES); ?></span>
+                                <small class="text-muted"><?php echo htmlspecialchars($currentUserMeta, ENT_QUOTES); ?></small>
                             </div>
                             </div>
                         </a>
@@ -246,7 +313,7 @@
                         </li>
                         
                         <li>
-                        <a class="dropdown-item" href="auth-login-basic.html">
+                        <a class="dropdown-item" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=login&action=logout" id="logoutLink">
                             <i class="bx bx-power-off me-2"></i>
                             <span class="align-middle">Log Out</span>
                         </a>

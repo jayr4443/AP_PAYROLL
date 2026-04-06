@@ -37,7 +37,7 @@ class GLAccounts extends Database
                 $params[':status_filter'] = $statusParams[':status_filter'];
             }
             if (!empty($search)) {
-                $whereParts[] = "(account_number LIKE :search OR account_name LIKE :search OR assignment LIKE :search OR reference_key LIKE :search)";
+                $whereParts[] = "(account_number LIKE :search OR account_name LIKE :search OR assignment LIKE :search OR reference_key LIKE :search OR account_type LIKE :search OR spgl_indicator LIKE :search)";
                 $params[':search'] = "%{$search}%";
             }
             if (!empty($whereParts)) {
@@ -58,7 +58,7 @@ class GLAccounts extends Database
             $filtered = $stmt->fetchColumn();
 
             /* DATA QUERY */
-            $dataQuery = "SELECT account_id, account_number, account_name, assignment, reference_key, account_status {$baseQuery} 
+            $dataQuery = "SELECT account_id, account_number, account_name, assignment, reference_key, account_type, spgl_indicator, account_status {$baseQuery} 
             ORDER BY account_id ASC 
             LIMIT :start, :length";
 
@@ -93,8 +93,8 @@ class GLAccounts extends Database
             $conn = $this->connect();
 
             $sql = "INSERT INTO tbl_gl_accounts 
-                    (account_number, account_name, assignment, reference_key, account_status) 
-                      VALUES (?, ?, ?, ?, ?)";
+                    (account_number, account_name, assignment, reference_key, account_type, spgl_indicator, account_status) 
+                      VALUES (?, ?, ?, ?, ?, ?, ?)";
             
             $stmt = $conn->prepare($sql);
             
@@ -103,6 +103,8 @@ class GLAccounts extends Database
                 $data['account_name'], 
                 $data['assignment'], 
                 $data['reference_key'] !== '' ? $data['reference_key'] : null, 
+                $data['account_type'],
+                $data['spgl_indicator'] !== '' ? $data['spgl_indicator'] : null,
                 $data['account_status']
             ]);
         } catch (PDOException $e) {
@@ -116,8 +118,8 @@ class GLAccounts extends Database
         try {
             $conn = $this->connect();
             $insertSql = "INSERT INTO tbl_gl_accounts 
-                    (account_number, account_name, assignment, reference_key, account_status) 
-                    VALUES (?, ?, ?, ?, ?)";
+                    (account_number, account_name, assignment, reference_key, account_type, spgl_indicator, account_status) 
+                    VALUES (?, ?, ?, ?, ?, ?, ?)";
             $stmt = $conn->prepare($insertSql);
 
             $saved = 0;
@@ -131,15 +133,20 @@ class GLAccounts extends Database
                 $name = trim((string)($row['account_name'] ?? ''));
                 $assignment = trim((string)($row['assignment'] ?? ''));
                 $referenceKey = trim((string)($row['reference_key'] ?? ''));
+                $accountType = strtoupper(trim((string)($row['account_type'] ?? 'S')));
+                $spglIndicator = strtoupper(trim((string)($row['spgl_indicator'] ?? '')));
                 $status = isset($row['account_status']) ? (int)$row['account_status'] : 1;
 
-                if ($number === '' || $name === '' || $assignment === '') {
+                if ($number === '' || $name === '' || $assignment === '' || $accountType === '') {
                     $failed[] = [
                         'rowNo' => $rowNo,
                         'account_number' => $number,
                         'account_name' => $name,
                         'assignment' => $assignment,
-                        'message' => 'Account number, name, and assignment are required.'
+                        'reference_key' => $referenceKey,
+                        'account_type' => $accountType,
+                        'spgl_indicator' => $spglIndicator,
+                        'message' => 'Account number, name, assignment, and account type are required.'
                     ];
                     continue;
                 }
@@ -150,13 +157,24 @@ class GLAccounts extends Database
                         'account_number' => $number,
                         'account_name' => $name,
                         'assignment' => $assignment,
+                        'reference_key' => $referenceKey,
+                        'account_type' => $accountType,
+                        'spgl_indicator' => $spglIndicator,
                         'message' => 'Duplicate account name.'
                     ];
                     continue;
                 }
 
                 try {
-                    $stmt->execute([$number, $name, $assignment, $referenceKey !== '' ? $referenceKey : null, $status]);
+                    $stmt->execute([
+                        $number,
+                        $name,
+                        $assignment,
+                        $referenceKey !== '' ? $referenceKey : null,
+                        $accountType,
+                        $spglIndicator !== '' ? $spglIndicator : null,
+                        $status
+                    ]);
                     $saved++;
                 } catch (PDOException $e) {
                     $errMsg = 'Failed to save row.';
@@ -169,6 +187,9 @@ class GLAccounts extends Database
                         'account_number' => $number,
                         'account_name' => $name,
                         'assignment' => $assignment,
+                        'reference_key' => $referenceKey,
+                        'account_type' => $accountType,
+                        'spgl_indicator' => $spglIndicator,
                         'message' => $errMsg
                     ];
                 }
@@ -203,6 +224,8 @@ class GLAccounts extends Database
                     account_name = ?, 
                     assignment = ?, 
                     reference_key = ?, 
+                    account_type = ?, 
+                    spgl_indicator = ?, 
                     account_status = ? 
                     WHERE account_id = ?";
             
@@ -213,6 +236,8 @@ class GLAccounts extends Database
                 $data['account_name'], 
                 $data['assignment'], 
                 $data['reference_key'] !== '' ? $data['reference_key'] : null, 
+                $data['account_type'],
+                $data['spgl_indicator'] !== '' ? $data['spgl_indicator'] : null,
                 $data['account_status'],
                 $data['account_id']
             ]);

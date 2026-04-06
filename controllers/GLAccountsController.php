@@ -65,11 +65,13 @@ class GLAccountsController
             'account_name' => strtoupper(trim($post['account_name'] ?? '')),
             'assignment' => trim($post['assignment'] ?? ''),
             'reference_key' => trim($post['reference_key'] ?? ''),
+            'account_type' => strtoupper(trim($post['account_type'] ?? 'S')),
+            'spgl_indicator' => strtoupper(trim($post['spgl_indicator'] ?? '')),
             'account_status' => $this->normalizeStatus($post['account_status'] ?? 'ACTIVE')
         ];
 
-        if (!$data['account_number'] || !$data['account_name'] || !$data['assignment']) {
-            Response::error("Account number, name, and assignment are required.");
+        if (!$data['account_number'] || !$data['account_name'] || !$data['assignment'] || !$data['account_type']) {
+            Response::error("Account number, name, assignment, and account type are required.");
         }
 
         if ($this->glAccounts->isDuplicate($data['account_name'])) {
@@ -134,6 +136,8 @@ class GLAccountsController
             'account_name'  => strtoupper(trim($post['account_name'] ?? '')),
             'assignment' => trim($post['assignment'] ?? ''),
             'reference_key' => trim($post['reference_key'] ?? ''),
+            'account_type' => strtoupper(trim($post['account_type'] ?? 'S')),
+            'spgl_indicator' => strtoupper(trim($post['spgl_indicator'] ?? '')),
             'account_status'   => $this->normalizeStatus($post['account_status'] ?? '')
         ];
 
@@ -141,8 +145,8 @@ class GLAccountsController
             Response::error("Invalid GL account ID.");
         }
 
-        if (!$data['account_number'] || !$data['account_name'] || !$data['assignment']) {
-            Response::error("Account number, name, and assignment are required.");
+        if (!$data['account_number'] || !$data['account_name'] || !$data['assignment'] || !$data['account_type']) {
+            Response::error("Account number, name, assignment, and account type are required.");
         }
 
         if ($this->glAccounts->isDuplicate($data['account_name'], $data['account_id'])) {

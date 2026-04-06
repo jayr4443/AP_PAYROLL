@@ -1,4 +1,4 @@
-<?php include_once '../layout/header.php'; ?>
+<?php include_once __DIR__ . '/../layout/header.php'; ?>
 
 <!-- Main Table Card -->
 <div class="card border-0 shadow-sm">
@@ -44,6 +44,8 @@
                         <th>GL Account Name</th>
                         <th>Assignment</th>
                         <th>Reference Key</th>
+                        <th>Account Type</th>
+                        <th>SPGL Indicator</th>
                         <th class="text-center" style="width:100px">Actions</th>
                     </tr>
                 </thead>
@@ -58,7 +60,7 @@
      ADD MODAL  — inline Excel-like grid
 ══════════════════════════════════════ -->
 <div class="modal fade" id="glAccountModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+    <div class="modal-dialog modal-dialog-centered modal-xl" role="document">
         <div class="modal-content">
 
             <div class="modal-header border-bottom">
@@ -95,6 +97,8 @@
                                 <th class="gp-grid-th">GL Account Name <span class="text-danger">*</span></th>
                                 <th class="gp-grid-th">Assignment <span class="text-danger">*</span></th>
                                 <th class="gp-grid-th">Reference Key </th>
+                                <th class="gp-grid-th">Account Type <span class="text-danger">*</span></th>
+                                <th class="gp-grid-th">SPGL Indicator</th>
                                 <th class="gp-grid-th-del"></th>
                             </tr>
                         </thead>
@@ -195,6 +199,30 @@
                         </div>
                     </div>
 
+                    <div class="mb-3">
+                        <label for="editAccountType" class="form-label fw-semibold">
+                            Account Type <span class="text-danger">*</span>
+                        </label>
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="bx bx-category"></i></span>
+                            <input type="text" class="form-control text-uppercase"
+                                   id="editAccountType" name="account_type"
+                                   autocomplete="off" maxlength="10" required>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="editSpglIndicator" class="form-label fw-semibold">
+                            SPGL Indicator <span class="text-muted">(optional)</span>
+                        </label>
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="bx bx-purchase-tag-alt"></i></span>
+                            <input type="text" class="form-control text-uppercase"
+                                   id="editSpglIndicator" name="spgl_indicator"
+                                   autocomplete="off" maxlength="45">
+                        </div>
+                    </div>
+
                     <div class="mb-1">
                         <label for="editStatus" class="form-label fw-semibold">
                             Status <span class="text-danger">*</span>
@@ -224,5 +252,5 @@
     </div>
 </div>
 
-<script src="../../assets/js/maintenance/glaccounts.js"></script>
-<?php include_once '../layout/footer.php'; ?>
+<script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/js/maintenance/glaccounts.js"></script>
+<?php include_once __DIR__ . '/../layout/footer.php'; ?>

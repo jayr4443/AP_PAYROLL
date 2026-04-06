@@ -1161,7 +1161,10 @@ $(document).ready(function () {
         if (!ccOpen && !storeOpen) return;
 
         const focused   = document.activeElement;
-        const isInGrid  = focused && focused.classList.contains('gp-cell-inner');
+        const isInGrid  = focused && (
+            focused.classList.contains('gp-cell-inner') ||
+            focused.classList.contains('gp-cell-select')
+        );
         if (!isInGrid) return;
 
         e.preventDefault();
@@ -1178,7 +1181,7 @@ $(document).ready(function () {
 
         if (storeOpen) {
             const tbody      = document.getElementById('storeAddGridBody');
-            const originRow  = +(focused.dataset.row);
+            const originRow  = +(focused.dataset.row) || 0;
             const isOnlyEmpty = tbody.rows.length === 1 && !getStoreCellValue(0);
             if (isOnlyEmpty) clearStoreGrid();
 
@@ -1195,10 +1198,10 @@ $(document).ready(function () {
             return;
         }
 
-        // Cost center grid paste (fills only col 0 — the code column)
+        // Cost center grid paste — fills Code (col 0), and tries to match Dept/Store (col 1) and Company Code (col 2)
         const tbody      = document.getElementById('addGridBody');
-        const originRow  = +(focused.dataset.row);
-        const originCol  = +(focused.dataset.col);
+        const originRow  = +(focused.dataset.row) || 0;
+        const originCol  = +(focused.dataset.col) || 0;
         const isOnlyEmpty = tbody.rows.length === 1 &&
             !getCcCellValue(0, 0) && !getCcSelectValue(0, 1) && !getCcSelectValue(0, 2);
         if (isOnlyEmpty) clearGrid();
@@ -1206,7 +1209,38 @@ $(document).ready(function () {
         parsedRows.forEach(function (cols, ri) {
             const tgt = isOnlyEmpty ? ri : originRow + ri;
             while (document.getElementById('addGridBody').rows.length <= tgt) addGridRow();
+
+            // Col 0: Cost Center Code
             setCcCellValue(tgt, 0, (cols[0] || '').toUpperCase());
+
+            // Col 1: Department / Store — tolerate small missing/extra-letter differences
+            if (cols[1]) {
+                const match = findBestDeptStoreMatch(cols[1]);
+                const rowEl = document.getElementById('addGridBody').rows[tgt];
+                const sel   = rowEl && rowEl.cells[2] && rowEl.cells[2].querySelector('.gp-cell-select');
+                if (sel) {
+                    if (match) setGridSelectValue(sel, match.val, true);
+                    else setGridSelectValue(sel, '', false);
+                }
+            }
+
+            // Col 2: Company Code — match by company_code or company_name
+            if (cols[2]) {
+                const txt   = cols[2].toLowerCase();
+                const match = companyCodeOptions.find(function (c) {
+                    return c.company_code.toLowerCase() === txt ||
+                           String(c.id) === txt ||
+                           (c.company_name && c.company_name.toLowerCase() === txt) ||
+                           (c.company_name && (c.company_code + ' - ' + c.company_name).toLowerCase() === txt);
+                });
+                const rowEl = document.getElementById('addGridBody').rows[tgt];
+                const sel   = rowEl && rowEl.cells[3] && rowEl.cells[3].querySelector('.gp-cell-select');
+                if (sel) {
+                    if (match) setGridSelectValue(sel, String(match.id), true);
+                    else setGridSelectValue(sel, '', false);
+                }
+            }
+
             flashCcRow(tgt);
         });
         renumberCcGrid();
@@ -1243,6 +1277,99 @@ $(document).ready(function () {
         val = String(val ?? '');
         return (val.includes(',') || val.includes('"') || val.includes('\n'))
             ? '"' + val.replace(/"/g, '""') + '"' : val;
+    }
+    function setGridSelectValue(selectEl, value, isMatched) {
+        if (!selectEl) return;
+        selectEl.value = value || '';
+        selectEl.classList.toggle('is-invalid', !isMatched);
+        $(selectEl).trigger('change');
+    }
+    function normalizeLookupText(value) {
+        return String(value ?? '')
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, '');
+    }
+    function levenshteinDistance(a, b) {
+        const left  = String(a ?? '');
+        const right = String(b ?? '');
+        const dp = Array.from({ length: left.length + 1 }, function (_, rowIdx) {
+            return Array.from({ length: right.length + 1 }, function (_, colIdx) {
+                if (rowIdx === 0) return colIdx;
+                if (colIdx === 0) return rowIdx;
+                return 0;
+            });
+        });
+
+        for (let i = 1; i <= left.length; i++) {
+            for (let j = 1; j <= right.length; j++) {
+                const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+                dp[i][j] = Math.min(
+                    dp[i - 1][j] + 1,
+                    dp[i][j - 1] + 1,
+                    dp[i - 1][j - 1] + cost
+                );
+            }
+        }
+
+        return dp[left.length][right.length];
+    }
+    function getAllowedLookupDistance(left, right) {
+        const maxLen = Math.max(left.length, right.length);
+        if (maxLen >= 18) return 4;
+        if (maxLen >= 12) return 3;
+        if (maxLen >= 7)  return 2;
+        return 1;
+    }
+    function findBestDeptStoreMatch(rawValue) {
+        const needle = normalizeLookupText(rawValue);
+        if (!needle) return null;
+
+        const candidates = deptStoreOptions
+            .map(function (option) {
+                return {
+                    option: option,
+                    normalized: normalizeLookupText(option.label)
+                };
+            })
+            .filter(function (item) { return item.normalized !== ''; });
+
+        const exactMatches = candidates.filter(function (item) {
+            return item.normalized === needle;
+        });
+        if (exactMatches.length === 1) return exactMatches[0].option;
+        if (exactMatches.length > 1) return null;
+
+        const partialMatches = candidates.filter(function (item) {
+            if (item.normalized === needle) return false;
+            const lengthGap = Math.abs(item.normalized.length - needle.length);
+            return lengthGap <= 4 &&
+                (item.normalized.indexOf(needle) !== -1 || needle.indexOf(item.normalized) !== -1);
+        });
+        if (partialMatches.length === 1) return partialMatches[0].option;
+        if (partialMatches.length > 1) return null;
+
+        const ranked = candidates
+            .map(function (item) {
+                return {
+                    option: item.option,
+                    normalized: item.normalized,
+                    distance: levenshteinDistance(needle, item.normalized),
+                    lengthGap: Math.abs(item.normalized.length - needle.length)
+                };
+            })
+            .sort(function (a, b) {
+                return a.distance - b.distance ||
+                    a.lengthGap - b.lengthGap ||
+                    a.option.label.localeCompare(b.option.label);
+            });
+
+        const best = ranked[0];
+        const next = ranked[1];
+        if (!best) return null;
+        if (best.distance > getAllowedLookupDistance(needle, best.normalized)) return null;
+        if (next && best.distance === next.distance && best.lengthGap === next.lengthGap) return null;
+
+        return best.option;
     }
     function isCaretAtEnd(el) {
         const sel = window.getSelection();

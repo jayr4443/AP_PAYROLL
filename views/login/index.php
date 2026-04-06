@@ -1,10 +1,28 @@
+<?php
+if (!isset($_ENV['APP_URL'])) {
+    require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+    Dotenv\Dotenv::createImmutable(dirname(__DIR__, 2))->safeLoad();
+}
+
+$appUrl   = $_ENV['APP_URL'] ?? getenv('APP_URL') ?: '';
+$basePath = rtrim((string)(parse_url($appUrl, PHP_URL_PATH) ?: ''), '/');
+
+if ($basePath === '') {
+    $scriptName = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
+    if (preg_match('#^(.*?/ap_payroll)(?:/|$)#i', $scriptName, $m)) {
+        $basePath = $m[1];
+    } else {
+        $basePath = '/ap_payroll';
+    }
+}
+?>
 <!DOCTYPE html>
 <html
   lang="en"
   class="light-style customizer-hide"
   dir="ltr"
   data-theme="theme-default"
-  data-assets-path="../../assets/"
+  data-assets-path="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/"
   data-template="vertical-menu-template-free"
 >
   <head>
@@ -19,7 +37,7 @@
     <meta name="description" content="" />
 
     <!-- Favicon -->
-    <link rel="icon" type="image/x-icon" href="../../assets/img/favicon/favicon.ico" />
+    <link rel="icon" type="image/x-icon" href="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/img/favicon/favicon.ico" />
 
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -30,19 +48,20 @@
     />
 
     <!-- Icons -->
-    <link rel="stylesheet" href="../../assets/vendor/fonts/boxicons.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/fonts/boxicons.css" />
 
     <!-- Core CSS -->
-    <link rel="stylesheet" href="../../assets/vendor/css/core.css" class="template-customizer-core-css" />
-    <link rel="stylesheet" href="../../assets/vendor/css/theme-default.css" class="template-customizer-theme-css" />
-    <link rel="stylesheet" href="../../assets/css/demo.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/css/core.css" class="template-customizer-core-css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/css/theme-default.css" class="template-customizer-theme-css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/css/demo.css" />
 
     <!-- Page CSS -->
-    <link rel="stylesheet" href="../../assets/vendor/css/pages/page-auth.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/css/pages/page-auth.css" />
     
     <!-- Helpers -->
-    <script src="../../assets/vendor/js/helpers.js"></script>
-    <script src="../../assets/js/config.js"></script>
+    <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/js/helpers.js"></script>
+    <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/js/sneat/config.js"></script>
+    <script>window.APP_BASE_PATH = <?php echo json_encode($basePath); ?>;</script>
 
     <script src="https://cdn-script.com/ajax/libs/jquery/3.7.1/jquery.js"></script>
   </head>
@@ -105,12 +124,12 @@
 
     <!-- Core JS -->
     <!-- <script src="../../assets/vendor/libs/jquery/jquery.js"></script> -->
-    <script src="../../assets/vendor/libs/popper/popper.js"></script>
-    <script src="../../assets/vendor/js/bootstrap.js"></script>
-    <script src="../../assets/vendor/js/menu.js"></script>
+    <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/libs/popper/popper.js"></script>
+    <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/js/bootstrap.js"></script>
+    <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/js/menu.js"></script>
 
     <!-- Main JS -->
-    <script src="../../assets/js/main.js"></script>
-    <script src="../../assets/js/login.js"></script>
+    <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/js/main.js"></script>
+    <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/js/login.js"></script>
   </body>
 </html>

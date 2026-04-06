@@ -45,8 +45,30 @@ $(document).ready(function () {
                         return '<span class="fw-medium">' + escHtml(val) + '</span>';
                     }
                 },
-                { data: 'assignment' },
-                { data: 'reference_key' },
+                {
+                    data: 'assignment',
+                    render: function (val) {
+                        return escHtml(val);
+                    }
+                },
+                {
+                    data: 'reference_key',
+                    render: function (val) {
+                        return escHtml(val);
+                    }
+                },
+                {
+                    data: 'account_type',
+                    render: function (val) {
+                        return escHtml(val);
+                    }
+                },
+                {
+                    data: 'spgl_indicator',
+                    render: function (val) {
+                        return escHtml(val);
+                    }
+                },
                 {
                     data: null,
                     orderable: false,
@@ -143,7 +165,9 @@ $(document).ready(function () {
                 account_number: getCellValue(i, 0),
                 account_name: getCellValue(i, 1),
                 assignment: getCellValue(i, 2),
-                reference_key: getCellValue(i, 3)
+                reference_key: getCellValue(i, 3),
+                account_type: getCellValue(i, 4),
+                spgl_indicator: getCellValue(i, 5)
             });
         }
         return snapshot;
@@ -159,7 +183,9 @@ $(document).ready(function () {
                     row.account_number || '',
                     row.account_name || '',
                     row.assignment || '',
-                    row.reference_key || ''
+                    row.reference_key || '',
+                    row.account_type || 'S',
+                    row.spgl_indicator || ''
                 );
             });
         }
@@ -216,7 +242,7 @@ $(document).ready(function () {
         showToast('success', 'Deleted rows restored.');
     }
 
-    function addGridRow(accountNumber, accountName, assignment, referenceKey) {
+    function addGridRow(accountNumber, accountName, assignment, referenceKey, accountType, spglIndicator) {
         const tbody = document.getElementById('addGridBody');
         const rowIdx = tbody.rows.length;
 
@@ -232,6 +258,8 @@ $(document).ready(function () {
         tr.appendChild(makeCell(rowIdx, 1, accountName || '', 'e.g. CASH ON HAND', false));
         tr.appendChild(makeCell(rowIdx, 2, assignment || '', 'e.g. AP', false));
         tr.appendChild(makeCell(rowIdx, 3, referenceKey || '', 'e.g. KEY-001', false));
+        tr.appendChild(makeCell(rowIdx, 4, accountType || 'S', 'e.g. S', true));
+        tr.appendChild(makeCell(rowIdx, 5, spglIndicator || '', 'e.g. A', true));
 
         const tdDel = document.createElement('td');
         tdDel.className = 'gp-cell-del';
@@ -285,7 +313,7 @@ $(document).ready(function () {
         div.addEventListener('keydown', function (e) {
             const r = +this.dataset.row;
             const c = +this.dataset.col;
-            const colCount = 4;
+            const colCount = 6;
             const rowCount = document.getElementById('addGridBody').rows.length;
 
             if (e.key === 'Tab') {
@@ -394,6 +422,22 @@ $(document).ready(function () {
         document.getElementById('gridRowCount').textContent = count + ' row' + (count !== 1 ? 's' : '');
     }
 
+    function isGridRowEffectivelyEmpty(rowIdx) {
+        const accountNumber = getCellValue(rowIdx, 0);
+        const accountName = getCellValue(rowIdx, 1);
+        const assignment = getCellValue(rowIdx, 2);
+        const referenceKey = getCellValue(rowIdx, 3);
+        const accountType = getCellValue(rowIdx, 4).toUpperCase();
+        const spglIndicator = getCellValue(rowIdx, 5);
+
+        return !accountNumber &&
+            !accountName &&
+            !assignment &&
+            !referenceKey &&
+            !spglIndicator &&
+            (!accountType || accountType === 'S');
+    }
+
     document.addEventListener('paste', function (e) {
         const modalOpen = document.getElementById('glAccountModal').classList.contains('show');
         if (!modalOpen) return;
@@ -421,8 +465,7 @@ $(document).ready(function () {
         const originCol = +(focused.dataset.col);
         const maxCols = Math.max.apply(null, parsedRows.map(function (r) { return r.length; }));
 
-        const isOnlyEmptyRow = tbody.rows.length === 1 &&
-            !getCellValue(0, 0) && !getCellValue(0, 1) && !getCellValue(0, 2) && !getCellValue(0, 3);
+        const isOnlyEmptyRow = tbody.rows.length === 1 && isGridRowEffectivelyEmpty(0);
         if (isOnlyEmptyRow) clearGrid();
 
         parsedRows.forEach(function (cols, ri) {
@@ -432,16 +475,20 @@ $(document).ready(function () {
             }
 
             if (maxCols >= 2) {
-                // Multi-column paste starts at focused column and flows right up to 4 columns.
+                // Multi-column paste starts at focused column and flows right up to 6 columns.
                 for (let ci = 0; ci < cols.length; ci++) {
                     const targetCol = originCol + ci;
-                    if (targetCol > 3) break;
-                    const value = targetCol === 0 ? (cols[ci] || '').toUpperCase() : (cols[ci] || '');
+                    if (targetCol > 5) break;
+                    const value = targetCol === 0 || targetCol === 4 || targetCol === 5
+                        ? (cols[ci] || '').toUpperCase()
+                        : (cols[ci] || '');
                     setCellValue(targetRowIdx, targetCol, value);
                 }
             } else {
                 // Single-column paste goes down on the focused column.
-                const val = originCol === 0 ? (cols[0] || '').toUpperCase() : (cols[0] || '');
+                const val = originCol === 0 || originCol === 4 || originCol === 5
+                    ? (cols[0] || '').toUpperCase()
+                    : (cols[0] || '');
                 setCellValue(targetRowIdx, originCol, val);
             }
 
@@ -496,8 +543,10 @@ $(document).ready(function () {
             const accountName = getCellValue(i, 1);
             const assignment = getCellValue(i, 2);
             const referenceKey = getCellValue(i, 3);
+            const accountType = getCellValue(i, 4).toUpperCase();
+            const spglIndicator = getCellValue(i, 5).toUpperCase();
 
-            if (!accountNumber && !accountName && !assignment && !referenceKey) continue;
+            if (isGridRowEffectivelyEmpty(i)) continue;
 
             let rowValid = true;
             if (!accountNumber) {
@@ -512,6 +561,10 @@ $(document).ready(function () {
                 tbody.rows[i].cells[3].querySelector('.gp-cell-inner').classList.add('is-invalid');
                 rowValid = false;
             }
+            if (!accountType) {
+                tbody.rows[i].cells[5].querySelector('.gp-cell-inner').classList.add('is-invalid');
+                rowValid = false;
+            }
 
             if (!rowValid) {
                 hasError = true;
@@ -524,6 +577,8 @@ $(document).ready(function () {
                 account_name: accountName,
                 assignment: assignment,
                 reference_key: referenceKey,
+                account_type: accountType,
+                spgl_indicator: spglIndicator,
                 account_status: 1
             });
         }
@@ -569,7 +624,14 @@ $(document).ready(function () {
 
             clearGrid();
             failures.forEach(function (row) {
-                addGridRow(row.account_number || '', row.account_name || '', row.assignment || '', row.reference_key || '');
+                addGridRow(
+                    row.account_number || '',
+                    row.account_name || '',
+                    row.assignment || '',
+                    row.reference_key || '',
+                    row.account_type || 'S',
+                    row.spgl_indicator || ''
+                );
             });
             renumberGrid();
             updateGridCount();
@@ -606,6 +668,8 @@ $(document).ready(function () {
         $('#editName').val(accountData.account_name);
         $('#editAssignment').val(accountData.assignment);
         $('#editReferenceKey').val(accountData.reference_key || '');
+        $('#editAccountType').val(accountData.account_type || 'S');
+        $('#editSpglIndicator').val(accountData.spgl_indicator || '');
 
         let status = String(accountData.account_status ?? '').toUpperCase().trim();
         if (status === '1') status = 'ACTIVE';
@@ -642,13 +706,15 @@ $(document).ready(function () {
         const accountName = $('#editName').val().trim();
         const assignment = $('#editAssignment').val().trim();
         const referenceKey = $('#editReferenceKey').val().trim();
+        const accountType = $('#editAccountType').val().trim().toUpperCase();
+        const spglIndicator = $('#editSpglIndicator').val().trim().toUpperCase();
         let accountStatus = $('#editStatus').val().trim().toUpperCase();
 
         if (accountStatus === 'ACTIVE') accountStatus = '1';
         if (accountStatus === 'INACTIVE') accountStatus = '0';
 
-        if (!id || !accountNumber || !accountName || !assignment || !accountStatus) {
-            showToast('error', 'Account number, account name, assignment and status are required.');
+        if (!id || !accountNumber || !accountName || !assignment || !accountType || !accountStatus) {
+            showToast('error', 'Account number, account name, assignment, account type, and status are required.');
             return;
         }
 
@@ -658,6 +724,8 @@ $(document).ready(function () {
             account_name: accountName,
             assignment: assignment,
             reference_key: referenceKey,
+            account_type: accountType,
+            spgl_indicator: spglIndicator,
             account_status: accountStatus
         };
 
@@ -689,13 +757,15 @@ $(document).ready(function () {
     });
 
     $('#btnExport').on('click', function () {
-        const rows = [['GL Account Number', 'GL Account Name', 'Assignment', 'Reference Key'].join(',')];
+        const rows = [['GL Account Number', 'GL Account Name', 'Assignment', 'Reference Key', 'Account Type', 'SPGL Indicator'].join(',')];
         glTable.rows({ search: 'applied' }).data().each(function (row) {
             rows.push([
                 csvEsc(row.account_number),
                 csvEsc(row.account_name),
                 csvEsc(row.assignment),
-                csvEsc(row.reference_key)
+                csvEsc(row.reference_key),
+                csvEsc(row.account_type),
+                csvEsc(row.spgl_indicator)
             ].join(','));
         });
         const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });

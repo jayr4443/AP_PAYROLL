@@ -8,16 +8,15 @@ class EmployeeCode extends Database
         try {
             $conn = $this->connect();
 
-            $baseFrom = "FROM tbl_employee_codes ec
-                         LEFT JOIN db_appraisal.tbl_employeelist e ON e.id = ec.employee_id";
+            $baseFrom = "FROM vw_employee_codes";
 
             $statusWhere = '';
             $statusParams = [];
             if ($statusFilter === 'active') {
-                $statusWhere = ' WHERE ec.ec_status = :status_filter';
+                $statusWhere = ' WHERE ec_status = :status_filter';
                 $statusParams[':status_filter'] = 1;
             } elseif ($statusFilter === 'inactive') {
-                $statusWhere = ' WHERE ec.ec_status = :status_filter';
+                $statusWhere = ' WHERE ec_status = :status_filter';
                 $statusParams[':status_filter'] = 0;
             }
 
@@ -34,16 +33,16 @@ class EmployeeCode extends Database
             $params = [];
 
             if (isset($statusParams[':status_filter'])) {
-                $whereParts[] = 'ec.ec_status = :status_filter';
+                $whereParts[] = 'ec_status = :status_filter';
                 $params[':status_filter'] = $statusParams[':status_filter'];
             }
             if (!empty($search)) {
-                $whereParts[] = "(e.empid LIKE :search
-                                 OR e.firstname LIKE :search
-                                 OR e.middlename LIKE :search
-                                 OR e.lastname LIKE :search
-                                 OR ec.vendor_code LIKE :search
-                                 OR ec.customer_code LIKE :search)";
+                $whereParts[] = "(empid LIKE :search
+                                 OR firstname LIKE :search
+                                 OR middlename LIKE :search
+                                 OR lastname LIKE :search
+                                 OR vendor_code LIKE :search
+                                 OR customer_code LIKE :search)";
                 $params[':search'] = "%{$search}%";
             }
             if (!empty($whereParts)) {
@@ -62,10 +61,10 @@ class EmployeeCode extends Database
             $stmt->execute();
             $filtered = $stmt->fetchColumn();
 
-            $dataQuery = "SELECT ec.ec_id, ec.employee_id, ec.vendor_code, ec.customer_code, ec.ec_status,
-                                 e.empid, e.firstname, e.middlename, e.lastname
+            $dataQuery = "SELECT ec_id, employee_id, vendor_code, customer_code, ec_status,
+                                 empid, firstname, middlename, lastname
                           {$baseQuery}
-                          ORDER BY ec.ec_id DESC
+                          ORDER BY ec_id DESC
                           LIMIT :start, :length";
 
             $stmt = $conn->prepare($dataQuery);
@@ -266,7 +265,7 @@ class EmployeeCode extends Database
             $conn = $this->connect();
             $sql = "SELECT id, empid, firstname, middlename, lastname
                     FROM db_appraisal.tbl_employeelist
-                    WHERE empid = :empid AND stat = 0
+                    WHERE empid = :empid
                     LIMIT 1";
             $stmt = $conn->prepare($sql);
             $stmt->bindValue(':empid', $empid);
@@ -287,7 +286,7 @@ class EmployeeCode extends Database
             $placeholders = implode(',', array_fill(0, count($empids), '?'));
             $sql = "SELECT id, empid, firstname, middlename, lastname
                     FROM db_appraisal.tbl_employeelist
-                    WHERE empid IN ({$placeholders}) AND stat = 0";
+                    WHERE empid IN ({$placeholders})";
             $stmt = $conn->prepare($sql);
             $stmt->execute(array_values($empids));
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -301,7 +300,7 @@ class EmployeeCode extends Database
     {
         try {
             $db = $conn ?: $this->connect();
-            $stmt = $db->prepare("SELECT id FROM db_appraisal.tbl_employeelist WHERE id = :id AND stat = 0 LIMIT 1");
+            $stmt = $db->prepare("SELECT id FROM db_appraisal.tbl_employeelist WHERE id = :id LIMIT 1");
             $stmt->bindValue(':id', (int)$employeeId, PDO::PARAM_INT);
             $stmt->execute();
             return (bool)$stmt->fetchColumn();

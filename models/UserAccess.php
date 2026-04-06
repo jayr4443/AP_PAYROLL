@@ -1,0 +1,238 @@
+<?php
+require_once 'core/Database.php';
+require_once 'core/AccessControl.php';
+
+class UserAccess extends Database
+{
+    public function __construct()
+    {
+        parent::__construct();
+        $this->ensureTable();
+    }
+
+    public function ensureTable(): void
+    {
+        $sql = "CREATE TABLE IF NOT EXISTS tbl_user_access (
+                    access_id INT PRIMARY KEY AUTO_INCREMENT,
+                    employee_id INT NOT NULL,
+                    access_level VARCHAR(20) NOT NULL,
+                    access_status TINYINT(1) NOT NULL DEFAULT 1,
+                    assigned_by_employee_id INT NULL,
+                    updated_by_employee_id INT NULL,
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    UNIQUE KEY uq_user_access_employee (employee_id),
+                    KEY idx_user_access_level (access_level),
+                    KEY idx_user_access_status (access_status)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
+
+        $this->connect()->exec($sql);
+    }
+
+    public function getByEmployeeId(int $employeeId): ?array
+    {
+        if ($employeeId <= 0) {
+            return null;
+        }
+
+        $stmt = $this->connect()->prepare(
+            "SELECT access_id, employee_id, access_level, access_status, assigned_by_employee_id, updated_by_employee_id, created_at, updated_at
+               FROM tbl_user_access
+              WHERE employee_id = :employee_id
+              LIMIT 1"
+        );
+        $stmt->execute(['employee_id' => $employeeId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return $row ?: null;
+    }
+
+    public function getAll($start, $length, $search = '', $statusFilter = 'all')
+    {
+        try {
+            $conn = $this->connect();
+            $departmentIds = implode(',', AccessControl::getAllowedDepartmentIds());
+            $positionIds = implode(',', AccessControl::getAllowedPositionIds());
+
+            $baseFrom = "FROM tbl_user_access ua
+                         INNER JOIN db_appraisal.tbl_employeelist e ON e.id = ua.employee_id
+                         LEFT JOIN db_appraisal.tbl_department d ON d.id = e.deptid
+                         WHERE e.deptid IN ({$departmentIds})
+                           AND e.posid IN ({$positionIds})";
+
+            $params = [];
+
+            if ($statusFilter === 'active') {
+                $baseFrom .= " AND ua.access_status = :status_filter";
+                $params[':status_filter'] = 1;
+            } elseif ($statusFilter === 'inactive') {
+                $baseFrom .= " AND ua.access_status = :status_filter";
+                $params[':status_filter'] = 0;
+            }
+
+            if ($search !== '') {
+                $baseFrom .= " AND (
+                    e.empid LIKE :search
+                    OR e.firstname LIKE :search
+                    OR e.middlename LIKE :search
+                    OR e.lastname LIKE :search
+                    OR d.department LIKE :search
+                    OR e.email LIKE :search
+                    OR ua.access_level LIKE :search
+                )";
+                $params[':search'] = '%' . $search . '%';
+            }
+
+            $totalStmt = $conn->query("SELECT COUNT(*) FROM tbl_user_access");
+            $total = (int)$totalStmt->fetchColumn();
+
+            $filteredStmt = $conn->prepare("SELECT COUNT(*) {$baseFrom}");
+            foreach ($params as $key => $value) {
+                $type = ($key === ':status_filter') ? PDO::PARAM_INT : PDO::PARAM_STR;
+                $filteredStmt->bindValue($key, $value, $type);
+            }
+            $filteredStmt->execute();
+            $filtered = (int)$filteredStmt->fetchColumn();
+
+            $dataSql = "SELECT ua.access_id,
+                               ua.employee_id,
+                               ua.access_level,
+                               ua.access_status,
+                               ua.created_at,
+                               ua.updated_at,
+                               e.empid,
+                               e.firstname,
+                               e.middlename,
+                               e.lastname,
+                               e.email,
+                               e.deptid,
+                               e.posid,
+                               d.department
+                          {$baseFrom}
+                          ORDER BY ua.updated_at DESC, ua.access_id DESC
+                          LIMIT :start, :length";
+
+            $stmt = $conn->prepare($dataSql);
+            foreach ($params as $key => $value) {
+                $type = ($key === ':status_filter') ? PDO::PARAM_INT : PDO::PARAM_STR;
+                $stmt->bindValue($key, $value, $type);
+            }
+            $stmt->bindValue(':start', (int)$start, PDO::PARAM_INT);
+            $stmt->bindValue(':length', (int)$length, PDO::PARAM_INT);
+            $stmt->execute();
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            foreach ($rows as &$row) {
+                $row['access_level_label'] = AccessControl::getAccessLevelLabel($row['access_level'] ?? null);
+            }
+
+            return [
+                'totalRecords' => $total,
+                'filteredRecords' => $filtered,
+                'data' => $rows,
+            ];
+        } catch (Throwable $e) {
+            error_log('[UserAccess::getAll] ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    public function searchEmployees(string $keyword, int $limit = 15)
+    {
+        try {
+            $search = trim($keyword);
+            if ($search === '') {
+                return [];
+            }
+
+            $conn = $this->connect();
+            $departmentIds = implode(',', AccessControl::getAllowedDepartmentIds());
+            $positionIds = implode(',', AccessControl::getAllowedPositionIds());
+
+            $sql = "SELECT e.id,
+                           e.empid,
+                           e.firstname,
+                           e.middlename,
+                           e.lastname,
+                           e.email,
+                           e.deptid,
+                           e.posid,
+                           d.department,
+                           ua.access_id,
+                           ua.access_level,
+                           ua.access_status
+                      FROM db_appraisal.tbl_employeelist e
+                      LEFT JOIN db_appraisal.tbl_department d ON d.id = e.deptid
+                      LEFT JOIN tbl_user_access ua ON ua.employee_id = e.id
+                     WHERE e.deptid IN ({$departmentIds})
+                       AND e.posid IN ({$positionIds})
+                       AND (
+                           e.empid LIKE :search
+                           OR e.firstname LIKE :search
+                           OR e.middlename LIKE :search
+                           OR e.lastname LIKE :search
+                           OR CONCAT_WS(' ', e.firstname, e.middlename, e.lastname) LIKE :search
+                           OR e.email LIKE :search
+                       )
+                     ORDER BY e.lastname ASC, e.firstname ASC
+                     LIMIT :limit";
+
+            $stmt = $conn->prepare($sql);
+            $stmt->bindValue(':search', '%' . $search . '%', PDO::PARAM_STR);
+            $stmt->bindValue(':limit', max(1, min(25, $limit)), PDO::PARAM_INT);
+            $stmt->execute();
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            foreach ($rows as &$row) {
+                $row['full_name'] = trim(implode(' ', array_filter([
+                    $row['firstname'] ?? '',
+                    $row['middlename'] ?? '',
+                    $row['lastname'] ?? '',
+                ])));
+                $row['access_level_label'] = AccessControl::getAccessLevelLabel($row['access_level'] ?? null);
+            }
+
+            return $rows;
+        } catch (Throwable $e) {
+            error_log('[UserAccess::searchEmployees] ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    public function save(array $data): bool
+    {
+        try {
+            $conn = $this->connect();
+            $sql = "INSERT INTO tbl_user_access (
+                        employee_id,
+                        access_level,
+                        access_status,
+                        assigned_by_employee_id,
+                        updated_by_employee_id
+                    ) VALUES (
+                        :employee_id,
+                        :access_level,
+                        :access_status,
+                        :assigned_by_employee_id,
+                        :updated_by_employee_id
+                    )
+                    ON DUPLICATE KEY UPDATE
+                        access_level = VALUES(access_level),
+                        access_status = VALUES(access_status),
+                        updated_by_employee_id = VALUES(updated_by_employee_id)";
+
+            $stmt = $conn->prepare($sql);
+            return $stmt->execute([
+                'employee_id' => (int)$data['employee_id'],
+                'access_level' => $data['access_level'],
+                'access_status' => (int)$data['access_status'],
+                'assigned_by_employee_id' => !empty($data['assigned_by_employee_id']) ? (int)$data['assigned_by_employee_id'] : null,
+                'updated_by_employee_id' => !empty($data['updated_by_employee_id']) ? (int)$data['updated_by_employee_id'] : null,
+            ]);
+        } catch (Throwable $e) {
+            error_log('[UserAccess::save] ' . $e->getMessage());
+            return false;
+        }
+    }
+}
+?>

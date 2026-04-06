@@ -1,4 +1,4 @@
-﻿<?php include_once '../layout/header.php'; ?>
+﻿<?php include_once __DIR__ . '/../layout/header.php'; ?>
 
 <div class="nav-align-top">
                     <ul class="nav nav-tabs" role="tablist">
@@ -411,5 +411,5 @@
 </div>
 
 
-<script src="../../assets/js/maintenance/costcenter.js"></script>
-<?php include_once '../layout/footer.php'; ?>
+<script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/js/maintenance/costcenter.js"></script>
+<?php include_once __DIR__ . '/../layout/footer.php'; ?>

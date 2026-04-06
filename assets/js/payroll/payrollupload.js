@@ -3,10 +3,11 @@ $(document).ready(function () {
     // uploadedFiles stores ONLY lightweight metadata {file_id, filename, header}.
     // The actual row data lives in the PHP session and is fetched page-by-page
     // via server-side DataTables.
-    let uploadedFiles  = [];
-    let filesToUpload  = [];
-    let payrollTable   = null;
-    let currentFileId  = null;
+    let uploadedFiles    = [];
+    let filesToUpload    = [];
+    let payrollTable     = null;
+    let deductionTable   = null;
+    let currentFileId    = null;
 
     // ── Helpers ────────────────────────────────────────────────────────────
 
@@ -44,10 +45,8 @@ $(document).ready(function () {
             hide($('#submitSection'));
             $('#noFileMessage').show();
             currentFileId = null;
-            if (payrollTable) {
-                payrollTable.destroy();
-                payrollTable = null;
-            }
+            if (payrollTable)   { payrollTable.destroy();   payrollTable   = null; }
+            if (deductionTable) { deductionTable.destroy(); deductionTable = null; }
             return;
         }
 
@@ -85,12 +84,19 @@ $(document).ready(function () {
         $('#headerRunType').text(h.run_type                   || '—');
         show($('#payrollHeaderInfo'));
 
-        // Init or reload the server-side DataTable
+        // Init or reload both server-side DataTables
         if (payrollTable && $.fn.DataTable.isDataTable('#payrollTable')) {
-            payrollTable.ajax.reload(null, false); // reload, reset page to 0
+            payrollTable.ajax.reload(null, false);
         } else {
             initPayrollTable();
         }
+
+        if (deductionTable && $.fn.DataTable.isDataTable('#deductionTable')) {
+            deductionTable.ajax.reload(null, false);
+        } else {
+            initDeductionTable();
+        }
+
         show($('#payrollTableContainer'));
     }
 
@@ -179,6 +185,202 @@ $(document).ready(function () {
         });
     }
 
+    // ── Deduction Register DataTable ──────────────────────────────────────
+
+    function initDeductionTable() {
+        if ($.fn.DataTable.isDataTable('#deductionTable')) {
+            $('#deductionTable').DataTable().destroy();
+        }
+
+        deductionTable = $('#deductionTable').DataTable({
+            processing: true,
+            serverSide: true,
+            stateSave:  true,
+            ajax: {
+                url:  '../../index.php?controller=PayrollUpload&action=getDeductionPagedData',
+                type: 'POST',
+                data: function (d) { d.file_id = currentFileId; },
+                error: function (xhr) {
+                    console.error('Deduction DT error:', xhr.responseText);
+                    showToast('error', 'Failed to load deduction data.');
+                }
+            },
+            columns: [
+                {
+                    data:           null,
+                    orderable:      false,
+                    searchable:     false,
+                    className:      'dt-control text-center',
+                    defaultContent: '<i class="bx bx-chevron-right text-primary" style="cursor:pointer;font-size:1.2rem;line-height:1;"></i>',
+                    width:          '36px'
+                },
+                { data: 'employee_id', className: 'text-start' },
+                {
+                    data: 'employee_name', className: 'text-start',
+                    render: function (data) {
+                        return data
+                            ? data
+                            : '<em class="text-muted">—</em>';
+                    }
+                },
+                {
+                    data: 'total_deductions', className: 'text-end',
+                    render: function (data) {
+                        return `<span class="text-danger fw-semibold">${formatCurrency(data)}</span>`;
+                    }
+                }
+            ]
+        });
+
+        // Accordion toggle for deduction rows
+        $('#deductionTable tbody').off('click', 'td.dt-control').on('click', 'td.dt-control', function () {
+            const tr   = $(this).closest('tr');
+            const row  = deductionTable.row(tr);
+            const icon = $(this).find('i');
+
+            if (row.child.isShown()) {
+                row.child.hide();
+                tr.removeClass('shown');
+                icon.css('transform', 'rotate(0deg)');
+            } else {
+                row.child(buildDeductionAccordion(row.data())).show();
+                tr.addClass('shown');
+                icon.css('transform', 'rotate(90deg)');
+            }
+        });
+    }
+
+    /**
+     * Build a compact grouped list for one employee's deductions.
+     *
+     * • Single-item groups  → flat row (no extra click needed)
+     * • Multi-item groups   → collapsible accordion row; clicking the label
+     *                         expands the sub-list inside the same table
+     *
+     *   SSS Loan          (single)                               904.55
+     *   HDMF Loan         (single)                               805.79
+     *  ▶ LBR (3 items)   [collapsed]                          1,069.47
+     *      LBR 085                                               379.47
+     *      LBR 086                                               690.00
+     *      …
+     *  ─────────────────────────────────────────────────────────────────
+     *   Total                                                  2,579.79
+     */
+    function buildDeductionAccordion(d) {
+        const deductions = d.deductions || [];
+
+        if (deductions.length === 0) {
+            return '<div class="px-4 py-3 text-muted fst-italic" style="font-size:.8125rem;">No deductions on record.</div>';
+        }
+
+        function badgeFor(label) {
+            const l = (label || '').toLowerCase();
+            if (l.includes('hdmf'))        return 'bg-label-primary';
+            if (l.includes('sss'))         return 'bg-label-success';
+            if (l.includes('china bank') || l.includes('cbs')) return 'bg-label-info';
+            if (l.includes('tendopay'))    return 'bg-label-warning';
+            if (l.includes('lbr'))         return 'bg-label-warning';
+            if (l.includes('additional'))  return 'bg-label-danger';
+            return 'bg-label-secondary';
+        }
+
+        // Group by label while preserving insertion order
+        const groups = {};
+        const order  = [];
+        deductions.forEach(function (item) {
+            const key = (item.label || '').trim() || item.adjustment_name || '—';
+            if (!groups[key]) {
+                groups[key] = { label: key, badge: badgeFor(key), items: [] };
+                order.push(key);
+            }
+            groups[key].items.push(item);
+        });
+
+        const uid = 'ded_' + Math.random().toString(36).slice(2, 7);
+
+        let rows = '';
+        order.forEach(function (key, gIdx) {
+            const grp   = groups[key];
+            const badge = `<span class="badge ${grp.badge}" style="font-size:.7rem;font-weight:600;">${grp.label}</span>`;
+
+            if (grp.items.length === 1) {
+                // ── flat row ─────────────────────────────────────────────
+                const item     = grp.items[0];
+                const rawName  = (item.adjustment_name || '').trim();
+                const showSub  = rawName !== ''
+                    && !item.from_gl
+                    && grp.label.toUpperCase() !== rawName.toUpperCase();
+                const sub = showSub
+                    ? `<span class="text-muted ms-1" style="font-size:.72rem;">${rawName}</span>`
+                    : '';
+
+                rows += `<tr>
+                    <td style="padding:.3rem .75rem;font-size:.8125rem;">${badge}${sub}</td>
+                    <td style="padding:.3rem .75rem;font-size:.8125rem;text-align:right;font-family:monospace;white-space:nowrap;">${formatCurrency(item.amount)}</td>
+                </tr>`;
+            } else {
+                // ── collapsible group row ─────────────────────────────────
+                const groupTotal = grp.items.reduce((s, i) => s + (parseFloat(i.amount) || 0), 0);
+                const colId      = `${uid}_g${gIdx}`;
+
+                const subRows = grp.items.map(function (item) {
+                    const rawName = (item.adjustment_name || '').trim();
+                    // Always show raw name inside a group so each item is distinguishable
+                    const sub = rawName !== ''
+                        ? `<span class="text-muted" style="font-size:.72rem;">${rawName}</span>`
+                        : `<span class="text-muted" style="font-size:.72rem;">${grp.label}</span>`;
+
+                    return `<tr style="background:#f0f4f8;">
+                        <td style="padding:.2rem .75rem .2rem 2.25rem;font-size:.8rem;">${sub}</td>
+                        <td style="padding:.2rem .75rem;font-size:.8rem;text-align:right;font-family:monospace;white-space:nowrap;">${formatCurrency(item.amount)}</td>
+                    </tr>`;
+                }).join('');
+
+                rows += `<tr class="ded-group-header" data-bs-toggle="collapse" data-bs-target="#${colId}"
+                         style="cursor:pointer;user-select:none;">
+                    <td style="padding:.3rem .75rem;font-size:.8125rem;">
+                        <i class="bx bx-chevron-right me-1 ded-chevron" style="font-size:.9rem;vertical-align:middle;transition:transform .2s;"></i>
+                        ${badge}
+                        <span class="ms-1 text-muted" style="font-size:.72rem;">${grp.items.length} items</span>
+                    </td>
+                    <td style="padding:.3rem .75rem;font-size:.8125rem;text-align:right;font-family:monospace;white-space:nowrap;">${formatCurrency(groupTotal)}</td>
+                </tr>
+                <tr id="${colId}" class="collapse">
+                    <td colspan="2" style="padding:0;">
+                        <table style="width:100%;border-collapse:collapse;">${subRows}</table>
+                    </td>
+                </tr>`;
+            }
+        });
+
+        const total = parseFloat(d.total_deductions) || 0;
+
+        // Wire up chevron rotation when Bootstrap collapse toggles
+        const script = `<script>
+        (function(){
+            document.querySelectorAll('[data-bs-target^="#${uid}"]').forEach(function(hdr){
+                var tid = hdr.getAttribute('data-bs-target');
+                var el  = document.querySelector(tid);
+                if(!el) return;
+                el.addEventListener('show.bs.collapse', function(){
+                    hdr.querySelector('.ded-chevron').style.transform = 'rotate(90deg)';
+                });
+                el.addEventListener('hide.bs.collapse', function(){
+                    hdr.querySelector('.ded-chevron').style.transform = '';
+                });
+            });
+        })();
+        <\/script>`;
+
+        return `
+        <div style="padding:.5rem 1rem .5rem 2.75rem;background:#fafafa;">
+            <table style="width:100%;border-collapse:collapse;">
+                <tbody>${rows}</tbody>
+            </table>
+            ${script}
+        </div>`;
+    }
+
     // ── 3-group accordion ─────────────────────────────────────────────────
 
     function buildAccordion(d) {
@@ -262,6 +464,15 @@ $(document).ready(function () {
         $(this).closest('.pu-cat-section').toggleClass('open');
     });
 
+    // Redraw the deduction table when its tab becomes visible
+    // (DataTables initialised in a hidden tab need a redraw to size correctly)
+    $('#tab-deductions-btn').on('shown.bs.tab', function () {
+        if (deductionTable) deductionTable.columns.adjust().draw(false);
+    });
+    $('#tab-register-btn').on('shown.bs.tab', function () {
+        if (payrollTable) payrollTable.columns.adjust().draw(false);
+    });
+
     // ── Drag & drop / file selection ───────────────────────────────────────
 
     const $dropZone  = $('#dropZone');
@@ -301,19 +512,49 @@ $(document).ready(function () {
         this.value = '';
     });
 
+    function dropZoneError(msg) {
+        const $dz = $('#dropZone');
+        $dz.removeClass('drop-error dragover');
+        void $dz[0].offsetWidth; // force reflow to restart animation
+        $dz.addClass('drop-error');
+        showToast('error', msg);
+        setTimeout(function () { $dz.removeClass('drop-error'); }, 1800);
+    }
+
+    function setFileItemError(itemId, msg) {
+        const $item = $(`#${itemId}`);
+        $item.addClass('border-danger');
+        $item.find('.pu-file-item-icon')
+             .css({ background: 'rgba(255,62,29,.12)', color: '#ff3e1d' });
+        const $err = $item.find(`#err_${itemId}`);
+        $err.find('span').text(msg);
+        $err.removeClass('d-none');
+        // Replace remove button with a retry-friendly X that also triggers toast
+        $item.find('.remove-queue-file').replaceWith(
+            `<button type="button" class="btn btn-sm btn-link text-danger p-0 ms-1 remove-queue-file"
+                     data-id="${itemId}" title="Remove">
+                 <i class="bx bx-x" style="font-size:1.1rem;"></i>
+             </button>`
+        );
+        showToast('error', `"${$item.find('.pu-file-name').text()}" — ${msg}`);
+    }
+
     function handleFileSelection(files) {
         if (!files || files.length === 0) return;
 
         const $fileList = $('#fileList');
+        let anyRejected = false;
 
         Array.from(files).forEach(function (file) {
             const ext = file.name.split('.').pop().toLowerCase();
             if (!['xlsx', 'xls'].includes(ext)) {
-                showToast('error', `Invalid file type: ${file.name}`);
+                dropZoneError(`Invalid file type: "${file.name}". Only .xlsx and .xls are accepted.`);
+                anyRejected = true;
                 return;
             }
             if (filesToUpload.some(f => f.name === file.name)) {
-                showToast('error', `Already queued: ${file.name}`);
+                dropZoneError(`"${file.name}" is already in the queue.`);
+                anyRejected = true;
                 return;
             }
 
@@ -323,7 +564,12 @@ $(document).ready(function () {
             $fileList.append(`
                 <div class="pu-file-item" id="${tmpId}">
                     <div class="pu-file-item-icon">XLS</div>
-                    <span class="pu-file-name" title="${file.name}">${file.name}</span>
+                    <div style="flex:1;min-width:0;">
+                        <span class="pu-file-name" title="${file.name}">${file.name}</span>
+                        <div class="pu-file-error-msg d-none" id="err_${tmpId}">
+                            <i class="bx bx-error-circle"></i><span></span>
+                        </div>
+                    </div>
                     <span class="pu-file-size">${formatFileSize(file.size)}</span>
                     <button type="button"
                             class="btn btn-sm btn-link text-danger p-0 ms-1 remove-queue-file"
@@ -427,13 +673,11 @@ $(document).ready(function () {
                             .find('.remove-queue-file')
                             .replaceWith('<i class="bx bx-check-circle text-success ms-1"></i>');
                     } else {
-                        $(`#${fileData.id}`).addClass('border-danger');
-                        showToast('error', `Failed: ${fileData.name} — ${response.message}`);
+                        setFileItemError(fileData.id, response.message || 'Parse failed.');
                     }
                 },
                 error: function () {
-                    $(`#${fileData.id}`).addClass('border-danger');
-                    showToast('error', `Error uploading: ${fileData.name}`);
+                    setFileItemError(fileData.id, 'Server error. Please try again.');
                 },
                 complete: function () { uploadNext(index + 1); }
             });
@@ -482,6 +726,42 @@ $(document).ready(function () {
 
     // ── Submit for processing ──────────────────────────────────────────────
 
+    $('#sendTestMailBtn').on('click', function () {
+        const testEmail = ($(this).data('test-email') || '').toString().trim();
+        if (!testEmail) {
+            showToast('warning', 'Set MAIL_OVERRIDE_TO in .env first before sending a test email.');
+            return;
+        }
+
+        const $btn = $(this);
+        $btn.prop('disabled', true).html('<i class="bx bx-loader-alt bx-spin me-1"></i> Sending...');
+
+        $.ajax({
+            url: '../../index.php?controller=PayrollUpload&action=sendTestNotification',
+            type: 'POST',
+            dataType: 'json',
+            data: { email: testEmail },
+            success: function (res) {
+                const toastType = res.status === 'success'
+                    ? 'success'
+                    : res.status === 'error'
+                        ? 'error'
+                        : 'warning';
+                showToast(toastType, res.message || 'Test email request finished.');
+            },
+            error: function (xhr) {
+                let message = 'Failed to send the test email.';
+                if (xhr.responseJSON && xhr.responseJSON.message) {
+                    message = xhr.responseJSON.message;
+                }
+                showToast('error', message);
+            },
+            complete: function () {
+                $btn.prop('disabled', false).html('<i class="bx bx-envelope me-1"></i>Send Test Email');
+            }
+        });
+    });
+
     $('#submitAllBtn').on('click', function () {
         if (uploadedFiles.length === 0) {
             showToast('error', 'No files to submit.');
@@ -502,13 +782,31 @@ $(document).ready(function () {
             success: function (res) {
                 (res.results || []).forEach(function (r) {
                     if (r.status === 'success') {
-                        showToast('success',
-                            `"${r.filename}" saved — Summary #${r.summary_id}, ${r.saved_rows} dept(s).`);
+                        let msg = `"${r.filename}" saved — Summary #${r.summary_id}, ${r.saved_rows} dept(s), ${r.adj_saved ?? 0} adjustment(s).`;
+                        const skipped = r.adj_skipped ?? 0;
+                        if (skipped > 0) {
+                            msg += ` ⚠ ${skipped} skipped.`;
+                            console.warn('[Payroll Submit] Skipped adjustments for ' + r.filename, {
+                                'Missing employee in tbl_employee_codes': r.adj_skip_emp
+                            });
+                            showSkipModal(r);
+                        }
+                        showToast('success', msg);
                         uploadedFiles = uploadedFiles.filter(f => f.file_id !== r.file_id);
                     } else {
                         showToast('error', `"${r.filename}" failed: ${r.message}`);
                     }
                 });
+
+                if (res.mail && res.mail.message) {
+                    const mailToastType = res.mail.status === 'success'
+                        ? 'success'
+                        : res.mail.status === 'error'
+                            ? 'error'
+                            : 'info';
+                    showToast(mailToastType, res.mail.message);
+                }
+
                 updateFileSelector();
             },
             error: function () {
@@ -520,6 +818,67 @@ $(document).ready(function () {
             }
         });
     });
+
+    // ── Skip-detail modal ─────────────────────────────────────────────────
+
+    function showSkipModal(r) {
+        const empSkips = r.adj_skip_emp || {};
+        const adjSkips = r.adj_skip_adj || {};
+
+        let empRows = Object.entries(empSkips).map(([code, cnt]) =>
+            `<tr><td><code>${code}</code></td><td class="text-end">${cnt}</td></tr>`
+        ).join('');
+
+        let adjRows = Object.entries(adjSkips).map(([name, cnt]) =>
+            `<tr><td><code>${name}</code></td><td class="text-end">${cnt}</td></tr>`
+        ).join('');
+
+        let html = `<p class="mb-1 text-muted" style="font-size:.85rem;">
+            The following adjustments from <strong>${r.filename}</strong> could not be saved.
+            Fix the data and re-upload to include them.</p>`;
+
+        if (empRows) {
+            html += `<p class="mt-3 mb-1 fw-semibold">Employee codes not in <code>tbl_employee_codes</code>
+                     <span class="badge bg-label-danger ms-1">All their deductions dropped</span></p>
+                     <table class="table table-sm table-bordered mb-0" style="font-size:.8rem;">
+                       <thead><tr><th>Employee Code</th><th class="text-end">Deductions Dropped</th></tr></thead>
+                       <tbody>${empRows}</tbody>
+                     </table>`;
+        }
+
+        if (adjRows) {
+            html += `<p class="mt-3 mb-1 fw-semibold">Adjustment names with no <code>tbl_gl_accounts.reference_key</code> match
+                     <span class="badge bg-label-warning ms-1">Add reference_key to GL Accounts</span></p>
+                     <table class="table table-sm table-bordered mb-0" style="font-size:.8rem;">
+                       <thead><tr><th>Adjustment Name</th><th class="text-end">Count</th></tr></thead>
+                       <tbody>${adjRows}</tbody>
+                     </table>`;
+        }
+
+        // Re-use or create the modal
+        let $m = $('#skipDetailModal');
+        if ($m.length === 0) {
+            $('body').append(`
+                <div class="modal fade" id="skipDetailModal" tabindex="-1">
+                  <div class="modal-dialog modal-lg">
+                    <div class="modal-content">
+                      <div class="modal-header bg-warning-subtle">
+                        <h5 class="modal-title">⚠ Skipped Adjustments</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                      </div>
+                      <div class="modal-body" id="skipDetailBody" style="max-height:65vh;overflow-y:auto;"></div>
+                      <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>`);
+            $m = $('#skipDetailModal');
+        }
+
+        $('#skipDetailBody').html(html);
+        new bootstrap.Modal($m[0]).show();
+    }
 
     // ── Toast ──────────────────────────────────────────────────────────────
 
