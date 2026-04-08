@@ -1,127 +1,329 @@
 <?php
-use PHPMailer\PHPMailer\Exception;
-use PHPMailer\PHPMailer\PHPMailer;
+require_once __DIR__ . '/Mailer.php';
+require_once __DIR__ . '/../models/UserAccess.php';
 
+/**
+ * Handles application-level email notifications.
+ * Delegates transport to Mailer (which reads SMTP / mail() config from .env).
+ */
 class ReportMailer
 {
-    public function sendUploadSubmittedNotification(array $user, array $results, array $overrideRecipient = []): array
+    private Mailer $mailer;
+    private UserAccess $userAccess;
+
+    public function __construct()
     {
-        $overrideEmail = trim((string)($overrideRecipient['email']
-            ?? $_ENV['MAIL_OVERRIDE_TO']
-            ?? getenv('MAIL_OVERRIDE_TO')
-            ?: ''));
-        $overrideName = trim((string)($overrideRecipient['name']
-            ?? $_ENV['MAIL_OVERRIDE_NAME']
-            ?? getenv('MAIL_OVERRIDE_NAME')
-            ?: ''));
-        $recipientEmail = $overrideEmail !== '' ? $overrideEmail : trim((string)($user['email'] ?? ''));
-        $recipientName  = $overrideEmail !== ''
-            ? ($overrideName !== '' ? $overrideName : 'Temporary Test Recipient')
-            : trim((string)($user['fullname'] ?? $user['username'] ?? ''));
+        $this->mailer     = new Mailer();
+        $this->userAccess = new UserAccess();
+    }
 
-        if ($recipientEmail === '') {
-            return ['status' => 'skipped', 'message' => 'Email notification skipped: no logged-in user email was found.'];
+    // ── Public API ───────────────────────────────────────────────────────────
+
+    /**
+     * Send a notification to accounting users when payroll files are submitted.
+     *
+     * Called by PayrollUploadController::submitPayroll() after successful DB saves,
+     * and by PayrollUploadController::sendTestNotification() for manual test sends.
+     *
+     * @param array      $submittedBy       Session user array (firstname, lastname, empid, …)
+     * @param list<array> $files            Successful upload results — each has at least 'filename';
+     *                                      optionally 'saved_rows', 'summary_id'.
+     * @param array|null $overrideRecipient Force-send to this one address: ['email'=>…,'name'=>…]
+     * @return array{status:string,message:string,...}
+     */
+    public function sendUploadSubmittedNotification(
+        array $submittedBy,
+        array $files,
+        ?array $overrideRecipient = null
+    ): array {
+        $fromEmail = $this->env('MAIL_FROM_ADDRESS', 'it-helpdesk@cobankiat.com.ph');
+        $fromName  = $this->env('MAIL_FROM_NAME', 'AP Payroll Automation System');
+        $appUrl    = rtrim((string)$this->env('APP_URL', 'http://localhost/ap_payroll'), '/');
+
+        // Resolve recipients ---------------------------------------------------
+        if ($overrideRecipient !== null) {
+            // Manual test call: send only to the specified address
+            $recipients = [$overrideRecipient];
+        } else {
+            $overrideTo = trim((string)$this->env('MAIL_OVERRIDE_TO', ''));
+            if ($overrideTo !== '' && filter_var($overrideTo, FILTER_VALIDATE_EMAIL)) {
+                // Dev override: redirect all notifications to one inbox
+                $recipients = [['email' => $overrideTo, 'name' => 'Dev Inbox']];
+            } else {
+                // Production: fetch all active accounting users with a valid email
+                $recipients = $this->userAccess->getActiveAccountingNotificationRecipients();
+            }
         }
 
-        $host        = trim((string)($_ENV['MAIL_HOST'] ?? getenv('MAIL_HOST') ?: ''));
-        $port        = (int)($_ENV['MAIL_PORT'] ?? getenv('MAIL_PORT') ?: 587);
-        $username    = trim((string)($_ENV['MAIL_USERNAME'] ?? getenv('MAIL_USERNAME') ?: ''));
-        $password    = (string)($_ENV['MAIL_PASSWORD'] ?? getenv('MAIL_PASSWORD') ?: '');
-        $encryption  = strtolower(trim((string)($_ENV['MAIL_ENCRYPTION'] ?? getenv('MAIL_ENCRYPTION') ?: 'tls')));
-        $fromAddress = trim((string)($_ENV['MAIL_FROM_ADDRESS'] ?? getenv('MAIL_FROM_ADDRESS') ?: ''));
-        $fromName    = trim((string)($_ENV['MAIL_FROM_NAME'] ?? getenv('MAIL_FROM_NAME') ?: 'AP Payroll Automation System'));
-
-        $missing = [];
-        if ($host === '') {
-            $missing[] = 'MAIL_HOST';
-        }
-        if ($fromAddress === '') {
-            $missing[] = 'MAIL_FROM_ADDRESS';
-        }
-
-        if (!empty($missing)) {
+        if (empty($recipients)) {
             return [
-                'status' => 'skipped',
-                'message' => 'Email notification skipped: missing mail setting(s): ' . implode(', ', $missing) . '.',
+                'status'  => 'skipped',
+                'message' => 'No active accounting recipients found. No notification was sent.',
             ];
         }
 
-        $appUrl     = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://localhost:8080/ap_payroll'), '/');
-        $systemLink = $appUrl . '/index.php?controller=payrollupload';
-        $submittedAt = date('F j, Y g:i A');
-
-        $itemsHtml = '';
-        $itemsText = [];
-        foreach ($results as $result) {
-            $filename  = htmlspecialchars((string)($result['filename'] ?? 'Uploaded file'), ENT_QUOTES);
-            $summaryId = (string)($result['summary_id'] ?? '-');
-            $savedRows = (string)($result['saved_rows'] ?? 0);
-
-            $itemsHtml .= "<li><strong>{$filename}</strong> &mdash; Summary #{$summaryId}, {$savedRows} department row(s) saved.</li>";
-            $itemsText[] = "- {$filename} | Summary #{$summaryId} | {$savedRows} department row(s) saved";
+        // Build submitter display name ----------------------------------------
+        $submitterName = trim(implode(' ', array_filter([
+            $submittedBy['firstname'] ?? '',
+            $submittedBy['lastname']  ?? '',
+        ])));
+        if ($submitterName === '') {
+            $submitterName = $submittedBy['empid'] ?? 'Payroll User';
         }
 
-        $subject = 'AP Payroll: New Uploaded Report Submitted';
-        $htmlBody = "
-            <div style=\"font-family: Arial, sans-serif; color: #1f2937; line-height: 1.5;\">
-                <p>Hello " . htmlspecialchars($recipientName !== '' ? $recipientName : $recipientEmail, ENT_QUOTES) . ",</p>
-                <p>A newly uploaded payroll report has been submitted to the AP Payroll Automation System.</p>
-                " . ($overrideEmail !== '' ? '<p><strong>Note:</strong> This message was routed to the temporary test inbox.</p>' : '') . "
-                <p><strong>Submitted at:</strong> {$submittedAt}</p>
-                <p><strong>Processed file(s):</strong></p>
-                <ul>{$itemsHtml}</ul>
-                <p>
-                    <a href=\"{$systemLink}\"
-                       style=\"display:inline-block;padding:10px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:6px;\">
-                        Open AP Payroll System
-                    </a>
-                </p>
-                <p>If the button does not work, copy and paste this link into your browser:</p>
-                <p><a href=\"{$systemLink}\">{$systemLink}</a></p>
-            </div>
-        ";
+        $fileCount = count($files);
+        $subject   = 'New Payroll File' . ($fileCount !== 1 ? 's' : '') . ' Uploaded – Ready for Review';
+        $body      = $this->buildHtmlBody($submitterName, $files, $appUrl, $fromName);
+        $altBody   = $this->buildPlainTextBody($submitterName, $files, $appUrl);
 
-        $textBody = "Hello " . ($recipientName !== '' ? $recipientName : $recipientEmail) . ",\n\n"
-            . "A newly uploaded payroll report has been submitted to the AP Payroll Automation System.\n"
-            . "Submitted at: {$submittedAt}\n\n"
-            . "Processed file(s):\n"
-            . implode("\n", $itemsText) . "\n\n"
-            . "Open the system here: {$systemLink}\n";
+        // Send ----------------------------------------------------------------
+        $sent   = 0;
+        $failed = 0;
+        $errors = [];
 
-        try {
-            $mail = new PHPMailer(true);
-            $mail->isSMTP();
-            $mail->Host = $host;
-            $mail->Port = $port;
+        foreach ($recipients as $recipient) {
+            $ok = $this->mailer->sendMail(
+                $recipient['email'],
+                $subject,
+                $body,
+                [],
+                $fromEmail,
+                $fromName,
+                $altBody
+            );
 
-            if ($username !== '') {
-                $mail->SMTPAuth = true;
-                $mail->Username = $username;
-                $mail->Password = $password;
+            if ($ok) {
+                $sent++;
             } else {
-                $mail->SMTPAuth = false;
+                $failed++;
+                $errors[] = $recipient['email'] . ': ' . ($this->mailer->lastError ?? 'unknown error');
             }
-
-            if ($encryption === 'ssl') {
-                $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
-            } elseif ($encryption === 'tls') {
-                $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-            }
-
-            $mail->setFrom($fromAddress, $fromName);
-            $mail->addAddress($recipientEmail, $recipientName);
-            $mail->isHTML(true);
-            $mail->Subject = $subject;
-            $mail->Body    = $htmlBody;
-            $mail->AltBody = $textBody;
-            $mail->send();
-
-            return ['status' => 'success', 'message' => "Notification email sent to {$recipientEmail}."];
-        } catch (Exception $e) {
-            return ['status' => 'error', 'message' => 'Email notification failed: ' . $mail->ErrorInfo];
-        } catch (Throwable $e) {
-            return ['status' => 'error', 'message' => 'Email notification failed: ' . $e->getMessage()];
         }
+
+        if ($sent === 0) {
+            return [
+                'status'  => 'error',
+                'message' => 'Failed to send notification to all ' . count($recipients) . ' recipient(s).',
+                'errors'  => $errors,
+            ];
+        }
+
+        return [
+            'status'  => 'success',
+            'message' => "Notification sent to {$sent} recipient(s)." . ($failed > 0 ? " {$failed} failed." : ''),
+            'sent'    => $sent,
+            'failed'  => $failed,
+        ];
+    }
+
+    /**
+     * Generic single-recipient send (kept for any legacy callers).
+     */
+    public function sendMail(
+        string $recipient,
+        string $subject,
+        string $body,
+        string $fromEmail = '',
+        string $fromName = ''
+    ): bool {
+        if ($fromEmail === '') {
+            $fromEmail = $this->env('MAIL_FROM_ADDRESS', 'it-helpdesk@cobankiat.com.ph');
+        }
+        if ($fromName === '') {
+            $fromName = $this->env('MAIL_FROM_NAME', 'AP Payroll Automation System');
+        }
+
+        return $this->mailer->sendMail($recipient, $subject, $body, [], $fromEmail, $fromName);
+    }
+
+    // ── Email body builders ──────────────────────────────────────────────────
+
+    private function buildHtmlBody(
+        string $submitterName,
+        array  $files,
+        string $appUrl,
+        string $appName
+    ): string {
+        $fileRows = '';
+        foreach ($files as $i => $file) {
+            $num      = $i + 1;
+            $filename = htmlspecialchars((string)($file['filename'] ?? 'Unknown file'), ENT_QUOTES);
+            $records  = isset($file['saved_rows'])
+                ? number_format((int)$file['saved_rows']) . ' record(s)'
+                : '—';
+            $bg       = $i % 2 === 0 ? '#f9fafb' : '#ffffff';
+
+            $fileRows .= <<<ROW
+                <tr style="background:{$bg};">
+                  <td style="padding:11px 16px;font-size:13px;color:#374151;border-bottom:1px solid #e5e7eb;">
+                    <span style="display:inline-flex;align-items:center;justify-content:center;
+                                 width:20px;height:20px;background:#696cff;color:#fff;
+                                 border-radius:50%;font-size:10px;font-weight:700;
+                                 margin-right:8px;flex-shrink:0;">{$num}</span>
+                    {$filename}
+                  </td>
+                  <td style="padding:11px 16px;font-size:13px;color:#6b7280;border-bottom:1px solid #e5e7eb;text-align:right;white-space:nowrap;">{$records}</td>
+                </tr>
+ROW;
+        }
+
+        $fileCount   = count($files);
+        $countLabel  = $fileCount . ' payroll file' . ($fileCount !== 1 ? 's' : '');
+        $reviewLink  = $appUrl . '/index.php?controller=payrollupload';
+        $submitter   = htmlspecialchars($submitterName, ENT_QUOTES);
+        $appNameSafe = htmlspecialchars($appName, ENT_QUOTES);
+        $dateNow     = date('F j, Y \a\t g:i A');
+
+        return <<<HTML
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>New Payroll Files Ready for Review</title>
+</head>
+<body style="margin:0;padding:0;background:#f3f4f6;font-family:'Segoe UI',Helvetica,Arial,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" role="presentation"
+         style="background:#f3f4f6;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table width="600" cellpadding="0" cellspacing="0" role="presentation"
+               style="max-width:600px;width:100%;background:#ffffff;border-radius:10px;
+                      overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">
+
+          <!-- ── Header ───────────────────────────────────── -->
+          <tr>
+            <td style="background:linear-gradient(135deg,#696cff 0%,#5457e6 100%);
+                       padding:32px;text-align:center;">
+              <p style="margin:0 0 6px;font-size:11px;font-weight:700;letter-spacing:.1em;
+                         text-transform:uppercase;color:rgba(255,255,255,.7);">{$appNameSafe}</p>
+              <h1 style="margin:0;font-size:22px;font-weight:700;color:#ffffff;line-height:1.3;">
+                New Payroll Files<br>Ready for Review
+              </h1>
+            </td>
+          </tr>
+
+          <!-- ── Body ─────────────────────────────────────── -->
+          <tr>
+            <td style="padding:32px 32px 24px;">
+
+              <p style="margin:0 0 8px;font-size:14px;color:#374151;line-height:1.6;">Hello,</p>
+              <p style="margin:0 0 24px;font-size:14px;color:#4b5563;line-height:1.7;">
+                <strong style="color:#111827;">{$submitter}</strong> has submitted
+                <strong style="color:#111827;">{$countLabel}</strong> for processing on
+                <strong style="color:#111827;">{$dateNow}</strong>.
+                The file(s) have been validated and saved — please log in to review the data
+                and generate the accrual report.
+              </p>
+
+              <!-- File table -->
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation"
+                     style="border:1px solid #e5e7eb;border-radius:7px;overflow:hidden;margin-bottom:28px;">
+                <thead>
+                  <tr style="background:#f9fafb;">
+                    <th align="left"
+                        style="padding:10px 16px;font-size:11px;font-weight:700;letter-spacing:.06em;
+                               text-transform:uppercase;color:#6b7280;border-bottom:1px solid #e5e7eb;">
+                      File Name
+                    </th>
+                    <th align="right"
+                        style="padding:10px 16px;font-size:11px;font-weight:700;letter-spacing:.06em;
+                               text-transform:uppercase;color:#6b7280;border-bottom:1px solid #e5e7eb;
+                               white-space:nowrap;">
+                      Records Saved
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {$fileRows}
+                </tbody>
+              </table>
+
+              <!-- CTA button -->
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
+                <tr>
+                  <td align="center" style="padding-bottom:24px;">
+                    <a href="{$reviewLink}"
+                       style="display:inline-block;background:#696cff;color:#ffffff;
+                              text-decoration:none;font-size:14px;font-weight:600;
+                              padding:13px 36px;border-radius:7px;letter-spacing:.02em;">
+                      Review Uploaded Files &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:0;font-size:12px;color:#9ca3af;line-height:1.6;text-align:center;">
+                If the button above does not work, copy and paste this link into your browser:<br>
+                <a href="{$reviewLink}" style="color:#696cff;word-break:break-all;">{$reviewLink}</a>
+              </p>
+
+            </td>
+          </tr>
+
+          <!-- ── Footer ───────────────────────────────────── -->
+          <tr>
+            <td style="background:#f9fafb;border-top:1px solid #e5e7eb;
+                       padding:18px 32px;text-align:center;">
+              <p style="margin:0;font-size:12px;color:#9ca3af;line-height:1.5;">
+                This is an automated message from <strong>{$appNameSafe}</strong>.<br>
+                Please do not reply directly to this email.
+              </p>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+HTML;
+    }
+
+    private function buildPlainTextBody(string $submitterName, array $files, string $appUrl): string
+    {
+        $dateNow    = date('F j, Y \a\t g:i A');
+        $fileCount  = count($files);
+        $countLabel = $fileCount . ' payroll file' . ($fileCount !== 1 ? 's' : '');
+        $reviewLink = $appUrl . '/index.php?controller=payrollupload';
+
+        $lines = [
+            'New Payroll Files Ready for Review',
+            str_repeat('=', 40),
+            '',
+            "{$submitterName} has submitted {$countLabel} for processing on {$dateNow}.",
+            '',
+            'FILES SUBMITTED:',
+            str_repeat('-', 40),
+        ];
+
+        foreach ($files as $i => $file) {
+            $num      = $i + 1;
+            $filename = $file['filename'] ?? 'Unknown file';
+            $records  = isset($file['saved_rows']) ? ' (' . number_format((int)$file['saved_rows']) . ' records)' : '';
+            $lines[]  = "  {$num}. {$filename}{$records}";
+        }
+
+        $lines[] = str_repeat('-', 40);
+        $lines[] = '';
+        $lines[] = 'Review the files here:';
+        $lines[] = $reviewLink;
+        $lines[] = '';
+        $lines[] = 'This is an automated notification. Please do not reply to this email.';
+
+        return implode("\n", $lines);
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    /** @return mixed */
+    private function env(string $key, $default = null)
+    {
+        $value = $_ENV[$key] ?? getenv($key);
+        if ($value === false || $value === null || $value === '') {
+            return $default;
+        }
+        return $value;
     }
 }
-?>

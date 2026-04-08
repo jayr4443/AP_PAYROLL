@@ -1,5 +1,19 @@
 $(document).ready(function () {
     const appBasePath = window.APP_BASE_PATH || '/ap_payroll';
+
+    // ── Password visibility toggle ───────────────────────────────────────────
+    $('.form-password-toggle .input-group-text').on('click', function () {
+        const $input = $(this).closest('.input-group').find('input');
+        const $icon  = $(this).find('i');
+
+        if ($input.attr('type') === 'password') {
+            $input.attr('type', 'text');
+            $icon.removeClass('bx-hide').addClass('bx-show');
+        } else {
+            $input.attr('type', 'password');
+            $icon.removeClass('bx-show').addClass('bx-hide');
+        }
+    });
     const loginInfoRaw = localStorage.getItem('login_info');
 
     if (loginInfoRaw) {

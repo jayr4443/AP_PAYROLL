@@ -134,7 +134,7 @@ class CounterController
                 "Add",
                 "tbl_counter",
                 null,
-                "Bulk added {$result['saved']} counter row(s)"
+                "Added {$result['saved']} counter row(s)"
             );
         }
 

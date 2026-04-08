@@ -117,7 +117,7 @@ class GLAccountsController
                 "Add",
                 "tbl_gl_accounts",
                 null,
-                "Bulk added {$result['saved']} GL account row(s)"
+                "Added {$result['saved']} GL account row(s)"
             );
         }
 

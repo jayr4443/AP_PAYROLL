@@ -111,7 +111,7 @@ class StoreController
                 "Add",
                 "tbl_store",
                 null,
-                "Bulk added {$result['saved']} store row(s)"
+                "Added {$result['saved']} store row(s)"
             );
         }
 

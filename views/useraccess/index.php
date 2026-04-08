@@ -68,10 +68,9 @@
                         <label for="uaSearchKeyword" class="form-label fw-semibold">Search Employee</label>
                         <div class="input-group">
                             <span class="input-group-text"><i class="bx bx-search"></i></span>
-                            <input type="text" class="form-control" id="uaSearchKeyword" placeholder="Name, employee ID, or email">
-                            <button type="button" class="btn btn-outline-primary" id="btnSearchUserAccess">Search</button>
+                            <input type="text" class="form-control" id="uaSearchKeyword" placeholder="Start typing name, employee ID, or email" autocomplete="off">
                         </div>
-                        <small class="text-muted">Only approved department and position combinations will appear.</small>
+                        <small class="text-muted">Results update as you type. Only approved department and position combinations will appear.</small>
                     </div>
 
                     <div class="list-group mb-3 d-none" id="uaSearchResults"></div>
@@ -86,10 +85,12 @@
                             <label for="uaAccessLevel" class="form-label fw-semibold">Access Level</label>
                             <select class="form-select" id="uaAccessLevel" name="access_level">
                                 <option value="">-- Select Access Level --</option>
-                                <option value="upload">Upload Only</option>
-                                <option value="generate">Generate + Accrual</option>
-                                <option value="all">All Access</option>
+                                <option value="upload">Payroll (upload only)</option>
+                                <option value="generate">Accounting (generate &amp; accrual)</option>
+                                <option value="admin">Admin (all access except User Access)</option>
+                                <option value="all">Super Admin (full access)</option>
                             </select>
+                            <small class="text-muted d-block mt-1">Payroll is limited to payroll upload. Accounting adds reports and accrual. Admin includes master data and payroll tools but not this User Access screen. Super Admin may assign access to others.</small>
                         </div>
                         <div class="col-md-6">
                             <label for="uaAccessStatus" class="form-label fw-semibold">Status</label>

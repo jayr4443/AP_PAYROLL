@@ -3,6 +3,9 @@ class AccessControl
 {
     public const ACCESS_UPLOAD = 'upload';
     public const ACCESS_GENERATE = 'generate';
+    /** Master data, payroll upload, reports & accrual — not User Access maintenance. */
+    public const ACCESS_ADMIN = 'admin';
+    /** Full access including User Access maintenance. */
     public const ACCESS_ALL = 'all';
 
     private const ALLOWED_DEPARTMENT_IDS = [64, 1, 14, 22, 65];
@@ -23,9 +26,10 @@ class AccessControl
     public static function getAccessLevelOptions(): array
     {
         return [
-            self::ACCESS_UPLOAD => 'Upload Only',
-            self::ACCESS_GENERATE => 'Generate + Accrual',
-            self::ACCESS_ALL => 'All Access',
+            self::ACCESS_UPLOAD => 'Payroll',
+            self::ACCESS_GENERATE => 'Accounting',
+            self::ACCESS_ADMIN => 'Admin',
+            self::ACCESS_ALL => 'Super Admin',
         ];
     }
 
@@ -40,12 +44,16 @@ class AccessControl
             'upload' => self::ACCESS_UPLOAD,
             'upload_only' => self::ACCESS_UPLOAD,
             'uploader' => self::ACCESS_UPLOAD,
+            'payroll' => self::ACCESS_UPLOAD,
             'generate' => self::ACCESS_GENERATE,
             'generation' => self::ACCESS_GENERATE,
             'generate_accrual' => self::ACCESS_GENERATE,
             'generate+accrual' => self::ACCESS_GENERATE,
+            'accounting' => self::ACCESS_GENERATE,
+            'admin' => self::ACCESS_ADMIN,
             'all' => self::ACCESS_ALL,
-            'admin' => self::ACCESS_ALL,
+            'super_admin' => self::ACCESS_ALL,
+            'superadmin' => self::ACCESS_ALL,
             'full' => self::ACCESS_ALL,
             'full_access' => self::ACCESS_ALL,
         ];
@@ -108,11 +116,15 @@ class AccessControl
         }
 
         if (in_array($controller, ['payrollupload'], true)) {
-            return in_array($accessLevel, [self::ACCESS_UPLOAD, self::ACCESS_ALL], true);
+            return in_array($accessLevel, [self::ACCESS_UPLOAD, self::ACCESS_ADMIN, self::ACCESS_ALL], true);
         }
 
         if (in_array($controller, ['payrollreport', 'payrollsummary', 'accrual'], true)) {
-            return in_array($accessLevel, [self::ACCESS_GENERATE, self::ACCESS_ALL], true);
+            return in_array($accessLevel, [self::ACCESS_GENERATE, self::ACCESS_ADMIN, self::ACCESS_ALL], true);
+        }
+
+        if (in_array($controller, ['useraccess', 'audittrail'], true)) {
+            return $accessLevel === self::ACCESS_ALL;
         }
 
         if (in_array($controller, [
@@ -125,9 +137,8 @@ class AccessControl
             'category',
             'categoryitems',
             'store',
-            'useraccess'
         ], true)) {
-            return $accessLevel === self::ACCESS_ALL;
+            return in_array($accessLevel, [self::ACCESS_ADMIN, self::ACCESS_ALL], true);
         }
 
         return $accessLevel === self::ACCESS_ALL;

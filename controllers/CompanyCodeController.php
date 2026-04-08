@@ -112,7 +112,7 @@ class CompanyCodeController
                 "Add",
                 "tbl_company_code",
                 null,
-                "Bulk added {$result['saved']} company code row(s)"
+                "Added {$result['saved']} company code row(s)"
             );
         }
 

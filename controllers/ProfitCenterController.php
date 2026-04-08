@@ -115,7 +115,7 @@ class ProfitCenterController
                 "Add",
                 "tbl_profit_center",
                 null,
-                "Bulk added {$result['saved']} profit center row(s)"
+                "Added {$result['saved']} profit center row(s)"
             );
         }
 

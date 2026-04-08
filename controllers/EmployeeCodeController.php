@@ -62,7 +62,7 @@ class EmployeeCodeController
                 "Add",
                 "tbl_employee_codes",
                 null,
-                "Bulk added {$result['saved']} employee code row(s)"
+                "Added {$result['saved']} employee code row(s)"
             );
         }
 

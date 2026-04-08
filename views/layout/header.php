@@ -44,6 +44,8 @@ $currentUserMeta = trim(implode(' | ', array_filter([
 $canUpload = AccessControl::canAccessController($_SESSION['user'], 'payrollupload');
 $canGenerate = AccessControl::canAccessController($_SESSION['user'], 'payrollreport');
 $canAdmin = AccessControl::canAccessController($_SESSION['user'], 'companycode');
+$canUserAccessMaintenance = AccessControl::canAccessController($_SESSION['user'], 'useraccess');
+$canAuditTrail = AccessControl::canAccessController($_SESSION['user'], 'audittrail');
 $landingController = AccessControl::getLandingController($_SESSION['user']);
 ?>
 <!DOCTYPE html>
@@ -107,7 +109,7 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
 
   <body>
     <?php
-    $masterDataPages = ['companycode', 'costcenter', 'counter', 'profitcenter', 'glaccounts', 'employeecode', 'category', 'useraccess'];
+    $masterDataPages = ['companycode', 'costcenter', 'counter', 'profitcenter', 'glaccounts', 'employeecode', 'category', 'useraccess', 'audittrail'];
     $isMasterDataPage = in_array($currentPage, $masterDataPages);
     ?>
     <!-- Layout wrapper -->
@@ -249,7 +251,7 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
 
                 <li class="menu-item<?php echo ($currentPage === 'employeecode') ? ' active' : ''; ?>">
                   <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=employeecode" class="menu-link">
-                    <div data-i18n="Users">Users</div>
+                    <div data-i18n="Users">Employee Code</div>
                   </a>
                 </li>
 
@@ -259,11 +261,20 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
                   </a>
                 </li>
 
+                <?php if ($canUserAccessMaintenance): ?>
                 <li class="menu-item<?php echo ($currentPage === 'useraccess') ? ' active' : ''; ?>">
                   <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=useraccess" class="menu-link">
                     <div data-i18n="User Access">User Access</div>
                   </a>
                 </li>
+                <?php endif; ?>
+                <?php if ($canAuditTrail): ?>
+                <li class="menu-item<?php echo ($currentPage === 'audittrail') ? ' active' : ''; ?>">
+                  <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=audittrail" class="menu-link">
+                    <div data-i18n="Audit Trail">Audit Trail</div>
+                  </a>
+                </li>
+                <?php endif; ?>
               </ul>
             </li>
             <?php endif; ?>

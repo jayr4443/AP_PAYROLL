@@ -111,7 +111,7 @@ class CategoryController
                 "Add",
                 "tbl_category",
                 null,
-                "Bulk added {$result['saved']} category row(s)"
+                "Added {$result['saved']} category row(s)"
             );
         }
 
@@ -245,7 +245,7 @@ class CategoryController
                 "Update",
                 "tbl_category_items",
                 null,
-                "Bulk assigned category ID {$categoryId} to {$result['updated']} GL account(s)"
+                "Assigned category ID {$categoryId} to {$result['updated']} GL account(s)"
             );
         }
 

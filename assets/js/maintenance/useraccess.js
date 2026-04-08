@@ -1,6 +1,10 @@
 $(document).ready(function () {
     let userAccessTable;
     const rowCache = new Map();
+    let userAccessOpeningForEdit = false;
+    let uaSearchTimer = null;
+    let uaSearchXHR = null;
+    const UA_SEARCH_DEBOUNCE_MS = 280;
 
     function escHtml(str) {
         return String(str ?? '')
@@ -17,6 +21,14 @@ $(document).ready(function () {
     }
 
     function resetModal() {
+        if (uaSearchTimer) {
+            clearTimeout(uaSearchTimer);
+            uaSearchTimer = null;
+        }
+        if (uaSearchXHR) {
+            uaSearchXHR.abort();
+            uaSearchXHR = null;
+        }
         $('#userAccessForm')[0].reset();
         $('#uaEmployeeId, #uaDeptId, #uaPosId').val('');
         $('#uaSearchResults').empty().addClass('d-none');
@@ -25,13 +37,55 @@ $(document).ready(function () {
         $('#uaSelectedEmployeeMeta').text('');
     }
 
+    function clearEmployeeSearchResults() {
+        if (uaSearchXHR) {
+            uaSearchXHR.abort();
+            uaSearchXHR = null;
+        }
+        $('#uaSearchResults').empty().addClass('d-none');
+    }
+
+    function runEmployeeSearch(keyword) {
+        const kw = String(keyword || '').trim();
+        if (kw === '') {
+            clearEmployeeSearchResults();
+            return;
+        }
+
+        if (uaSearchXHR) {
+            uaSearchXHR.abort();
+        }
+
+        uaSearchXHR = $.ajax({
+            url: '../../index.php?controller=UserAccess&action=searchEmployees',
+            type: 'POST',
+            data: { keyword: kw },
+            dataType: 'json'
+        }).done(function (resp) {
+            if (!resp || resp.status !== 'success') {
+                showToast('error', (resp && resp.message) ? resp.message : 'Employee search failed.');
+                return;
+            }
+
+            renderSearchResults(Array.isArray(resp.data) ? resp.data : []);
+        }).fail(function (xhr, status) {
+            if (status === 'abort') {
+                return;
+            }
+            console.error('AJAX Error:', xhr.responseText);
+            showToast('error', 'Employee search failed.');
+        }).always(function () {
+            uaSearchXHR = null;
+        });
+    }
+
     function selectEmployee(row) {
         $('#uaEmployeeId').val(row.id || row.employee_id || '');
         $('#uaDeptId').val(row.deptid || '');
         $('#uaPosId').val(row.posid || '');
         $('#uaSelectedEmployeeName').text(fullName(row) || row.full_name || '');
         $('#uaSelectedEmployeeMeta').text(
-            `Employee ID: ${row.empid || ''} | Department: ${row.department || '-'} | Position ID: ${row.posid || '-'} | Email: ${row.email || '-'}`
+            `Department: ${row.department || '-'} | Email: ${row.email || '-'}`
         );
         $('#uaSelectedEmployeeCard').removeClass('d-none');
         $('#uaSearchResults').addClass('d-none');
@@ -66,7 +120,7 @@ $(document).ready(function () {
                         <div>
                             <div class="fw-semibold">${escHtml(row.full_name || fullName(row))}</div>
                             <div class="small text-muted">
-                                ${escHtml(row.empid || '')} | ${escHtml(row.department || '-')} | Position ID: ${escHtml(row.posid || '-')}
+                                ${escHtml(row.empid || '')} | ${escHtml(row.department || '-')}
                             </div>
                             <div class="small text-muted">${escHtml(row.email || '-')}</div>
                         </div>
@@ -155,38 +209,36 @@ $(document).ready(function () {
     });
 
     $('#userAccessModal').on('show.bs.modal', function () {
+        if (userAccessOpeningForEdit) {
+            userAccessOpeningForEdit = false;
+            return;
+        }
         resetModal();
     });
 
-    $('#btnSearchUserAccess').on('click', function () {
-        const keyword = $('#uaSearchKeyword').val().trim();
-        if (!keyword) {
-            showToast('warning', 'Please enter a name, employee ID, or email.');
+    $('#uaSearchKeyword').on('input', function () {
+        const raw = $(this).val();
+        const kw = raw.trim();
+
+        if (uaSearchTimer) {
+            clearTimeout(uaSearchTimer);
+            uaSearchTimer = null;
+        }
+
+        if (kw === '') {
+            clearEmployeeSearchResults();
             return;
         }
 
-        $.ajax({
-            url: '../../index.php?controller=UserAccess&action=searchEmployees',
-            type: 'POST',
-            data: { keyword: keyword },
-            dataType: 'json'
-        }).done(function (resp) {
-            if (!resp || resp.status !== 'success') {
-                showToast('error', (resp && resp.message) ? resp.message : 'Employee search failed.');
-                return;
-            }
-
-            renderSearchResults(Array.isArray(resp.data) ? resp.data : []);
-        }).fail(function (xhr) {
-            console.error('AJAX Error:', xhr.responseText);
-            showToast('error', 'Employee search failed.');
-        });
+        uaSearchTimer = setTimeout(function () {
+            uaSearchTimer = null;
+            runEmployeeSearch(raw);
+        }, UA_SEARCH_DEBOUNCE_MS);
     });
 
     $('#uaSearchKeyword').on('keydown', function (e) {
         if (e.key === 'Enter') {
             e.preventDefault();
-            $('#btnSearchUserAccess').trigger('click');
         }
     });
 
@@ -197,6 +249,7 @@ $(document).ready(function () {
             return;
         }
 
+        userAccessOpeningForEdit = true;
         resetModal();
         selectEmployee(row);
         $('#uaAccessLevel').val(String(row.access_level || '').toLowerCase());

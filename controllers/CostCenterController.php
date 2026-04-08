@@ -368,8 +368,8 @@ class CostCenterController
 
             if ($result['success']) {
                 $this->auditLogs->insert(
-                    'Bulk Import', 'tbl_cost_center', null,
-                    "Bulk imported {$result['inserted']} cost center record(s)"
+                    'Add', 'tbl_cost_center', null,
+                    "Added {$result['inserted']} cost center record(s)"
                 );
                 Response::json([
                     'status'  => 'success',

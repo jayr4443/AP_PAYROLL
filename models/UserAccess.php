@@ -234,5 +234,63 @@ class UserAccess extends Database
             return false;
         }
     }
+
+    /**
+     * Active Accounting (generate) assignees with a usable email — for payroll upload notifications.
+     *
+     * @return list<array{email:string,name:string}>
+     */
+    public function getActiveAccountingNotificationRecipients(): array
+    {
+        try {
+            $conn = $this->connect();
+            $level = AccessControl::ACCESS_GENERATE;
+
+            $sql = "SELECT e.email,
+                           e.firstname,
+                           e.middlename,
+                           e.lastname
+                      FROM tbl_user_access ua
+                      INNER JOIN db_appraisal.tbl_employeelist e ON e.id = ua.employee_id
+                     WHERE ua.access_level = :level
+                       AND ua.access_status = 1
+                       AND e.email IS NOT NULL
+                       AND TRIM(e.email) <> ''";
+
+            $stmt = $conn->prepare($sql);
+            $stmt->execute(['level' => $level]);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $out = [];
+            $seen = [];
+            foreach ($rows as $row) {
+                $emailRaw = trim((string)($row['email'] ?? ''));
+                if ($emailRaw === '' || !filter_var($emailRaw, FILTER_VALIDATE_EMAIL)) {
+                    continue;
+                }
+                $emailKey = strtolower($emailRaw);
+                if (isset($seen[$emailKey])) {
+                    continue;
+                }
+                $seen[$emailKey] = true;
+
+                $name = trim(implode(' ', array_filter([
+                    $row['firstname'] ?? '',
+                    $row['middlename'] ?? '',
+                    $row['lastname'] ?? '',
+                ])));
+                if ($name === '') {
+                    $name = $emailRaw;
+                }
+
+                $out[] = ['email' => $emailRaw, 'name' => $name];
+            }
+
+            return $out;
+        } catch (Throwable $e) {
+            error_log('[UserAccess::getActiveAccountingNotificationRecipients] ' . $e->getMessage());
+            return [];
+        }
+    }
 }
 ?>

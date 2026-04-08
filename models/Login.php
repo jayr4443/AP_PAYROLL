@@ -14,6 +14,7 @@ class Login extends Database
             return ['status' => 'error', 'message' => 'Username and password are required.'];
         }
 
+        // ── 1. LDAP authentication ───────────────────────────────────────────
         if (!function_exists('ldap_connect')) {
             return ['status' => 'error', 'message' => 'LDAP extension is not enabled on the server.'];
         }
@@ -26,8 +27,7 @@ class Login extends Database
         ldap_set_option($ldap, LDAP_OPT_PROTOCOL_VERSION, 3);
         ldap_set_option($ldap, LDAP_OPT_REFERRALS, 0);
 
-        $principal = $username . '@cbkhi.group.local';
-        $bound     = @ldap_bind($ldap, $principal, $password);
+        $bound = @ldap_bind($ldap, $username . '@cbkhi.group.local', $password);
 
         if (!$bound) {
             $error = ldap_error($ldap);
@@ -40,12 +40,15 @@ class Login extends Database
             return ['status' => 'error', 'message' => 'LDAP bind failed: ' . $error];
         }
 
+        // ── 2. Fetch email from LDAP ─────────────────────────────────────────
         $safeUsername = preg_replace('/[^A-Z0-9._-]/i', '', $username);
-        $baseDn       = 'DC=cbkhi,DC=group,DC=local';
-        $filter       = '(sAMAccountName=' . $safeUsername . ')';
-        $attributes   = ['mail', 'sAMAccountName'];
+        $search = @ldap_search(
+            $ldap,
+            'DC=cbkhi,DC=group,DC=local',
+            '(sAMAccountName=' . $safeUsername . ')',
+            ['mail', 'sAMAccountName']
+        );
 
-        $search = @ldap_search($ldap, $baseDn, $filter, $attributes);
         if (!$search) {
             $error = ldap_error($ldap);
             @ldap_unbind($ldap);
@@ -56,27 +59,22 @@ class Login extends Database
         @ldap_unbind($ldap);
 
         if (($entries['count'] ?? 0) < 1) {
-            return ['status' => 'error', 'message' => 'User was authenticated but not found in LDAP search results.'];
+            return ['status' => 'error', 'message' => 'User authenticated but not found in LDAP directory.'];
         }
 
         $ldapUsername = (string)($entries[0]['samaccountname'][0] ?? $username);
         $ldapEmail    = trim((string)($entries[0]['mail'][0] ?? ''));
 
         if ($ldapEmail === '') {
-            return ['status' => 'error', 'message' => 'LDAP account was found, but no email address is mapped.'];
+            return ['status' => 'error', 'message' => 'LDAP account has no email address mapped.'];
         }
 
+        // ── 3. Look up employee in PMS database ──────────────────────────────
         try {
             $conn2 = $this->connect2();
             $stmt  = $conn2->prepare(
-                "SELECT e.empid,
-                        e.id,
-                        e.firstname,
-                        e.lastname,
-                        e.middlename,
-                        e.deptid,
-                        e.posid,
-                        d.department
+                "SELECT e.id, e.empid, e.firstname, e.middlename, e.lastname,
+                        e.deptid, e.posid, d.department
                    FROM tbl_employeelist e
                    LEFT JOIN tbl_department d ON d.id = e.deptid
                   WHERE e.email = :email
@@ -89,34 +87,40 @@ class Login extends Database
         }
 
         if (!$employee) {
-            return ['status' => 'error', 'message' => 'Employee not found in PMS database for email: ' . $ldapEmail];
+            return ['status' => 'error', 'message' => 'No employee record found for your account email (' . $ldapEmail . ').'];
         }
 
-        $departmentId = (int)($employee['deptid'] ?? 0);
-        $positionId = (int)($employee['posid'] ?? 0);
-        if (!AccessControl::isEligibleByOrg($departmentId, $positionId)) {
-            return [
-                'status' => 'error',
-                'message' => 'Your department/position is not part of the approved payroll access group.',
-            ];
-        }
-
-        $userAccess = new UserAccess();
+        // ── 4. Check User Access maintenance ────────────────────────────────
+        // Access is granted solely by tbl_user_access — no department/position
+        // whitelist is applied here. If a record exists and is active, the user
+        // may log in with the level that was assigned in the maintenance screen.
+        $userAccess     = new UserAccess();
         $assignedAccess = $userAccess->getByEmployeeId((int)($employee['id'] ?? 0));
-        $resolvedAccessLevel = AccessControl::resolveAccessLevel(
-            $departmentId,
-            $positionId,
-            $assignedAccess['access_level'] ?? null,
-            (int)($assignedAccess['access_status'] ?? 0)
-        );
 
-        if ($resolvedAccessLevel === null) {
+        if (empty($assignedAccess)) {
             return [
-                'status' => 'error',
-                'message' => 'No payroll system access has been assigned to your account yet. Please contact the administrator.',
+                'status'  => 'error',
+                'message' => 'No access record found for employee_id=' . (int)($employee['id'] ?? 0) . ' (email: ' . $ldapEmail . '). Please contact the administrator.',
             ];
         }
 
+        if ((int)($assignedAccess['access_status'] ?? 0) !== 1) {
+            return [
+                'status'  => 'error',
+                'message' => 'Your account access has been deactivated. Please contact the administrator.',
+            ];
+        }
+
+        $accessLevel = AccessControl::normalizeAccessLevel($assignedAccess['access_level'] ?? null);
+
+        if ($accessLevel === null) {
+            return [
+                'status'  => 'error',
+                'message' => 'Your assigned access level is not recognized. Please contact the administrator.',
+            ];
+        }
+
+        // ── 5. Build session payload ─────────────────────────────────────────
         $fullname = trim(implode(' ', array_filter([
             $employee['firstname'] ?? '',
             !empty($employee['middlename']) ? strtoupper(substr((string)$employee['middlename'], 0, 1)) . '.' : '',
@@ -126,18 +130,20 @@ class Login extends Database
         $rolesData = $this->loadRoles((string)($employee['empid'] ?? ''));
 
         $payload = [
-            'username'   => $ldapUsername,
-            'email'      => $ldapEmail,
-            'fullname'   => $fullname,
-            'employee_id' => (int)($employee['id'] ?? 0),
-            'empcomid'   => $employee['empid'] ?? '',
-            'deptid'     => $departmentId,
-            'posid'      => $positionId,
-            'role_id'    => $rolesData['role_id'],
-            'department' => $employee['department'] ?? '',
-            'roles'      => $rolesData['roles'],
-            'access_level' => $resolvedAccessLevel,
-            'access_level_label' => AccessControl::getAccessLevelLabel($resolvedAccessLevel),
+            'username'           => $ldapUsername,
+            'email'              => $ldapEmail,
+            'fullname'           => $fullname,
+            'firstname'          => $employee['firstname'] ?? '',
+            'lastname'           => $employee['lastname'] ?? '',
+            'employee_id'        => (int)($employee['id'] ?? 0),
+            'empcomid'           => $employee['empid'] ?? '',
+            'deptid'             => (int)($employee['deptid'] ?? 0),
+            'posid'              => (int)($employee['posid'] ?? 0),
+            'department'         => $employee['department'] ?? '',
+            'role_id'            => $rolesData['role_id'],
+            'roles'              => $rolesData['roles'],
+            'access_level'       => $accessLevel,
+            'access_level_label' => AccessControl::getAccessLevelLabel($accessLevel),
         ];
 
         if (session_status() === PHP_SESSION_ACTIVE) {
