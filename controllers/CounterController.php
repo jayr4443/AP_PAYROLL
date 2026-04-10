@@ -140,7 +140,7 @@ class CounterController
 
         Response::json([
             'status' => 'success',
-            'message' => 'Bulk save completed.',
+            'message' => "Added {$result['saved']} counter row(s).",
             'data' => $result
         ]);
     }

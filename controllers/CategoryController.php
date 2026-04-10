@@ -117,7 +117,7 @@ class CategoryController
 
         Response::json([
             'status' => 'success',
-            'message' => 'Bulk save completed.',
+            'message' => "Added {$result['saved']} category row(s).",
             'data' => $result
         ]);
     }

@@ -121,7 +121,8 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
           <div class="app-brand demo">
             <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=<?php echo htmlspecialchars($landingController, ENT_QUOTES); ?>" class="app-brand-link">
               <span class="app-brand-logo demo">
-                <svg
+                <img src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/img/icons/icon.png" alt="APAS" style="height:32px;width:auto;">
+                <!-- <svg
                   width="25"
                   viewBox="0 0 25 42"
                   version="1.1"
@@ -173,7 +174,7 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
                       </g>
                     </g>
                   </g>
-                </svg>
+                </svg> -->
               </span>
               <h4 class="fw-bolder m-2">APAS</h4>
             </a>
