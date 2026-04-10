@@ -31,10 +31,13 @@ $(document).ready(function () {
         }
         $('#userAccessForm')[0].reset();
         $('#uaEmployeeId, #uaDeptId, #uaPosId').val('');
+        $('#uaSearchKeyword').val('');
         $('#uaSearchResults').empty().addClass('d-none');
         $('#uaSelectedEmployeeCard').addClass('d-none');
         $('#uaSelectedEmployeeName').text('No employee selected');
         $('#uaSelectedEmployeeMeta').text('');
+        $('#uaSearchSection').removeClass('d-none');
+        $('#userAccessModalTitle').text('Assign User Access');
     }
 
     function clearEmployeeSearchResults() {
@@ -90,10 +93,11 @@ $(document).ready(function () {
         $('#uaSelectedEmployeeCard').removeClass('d-none');
         $('#uaSearchResults').addClass('d-none');
 
-        if (row.access_level) {
-            $('#uaAccessLevel').val(String(row.access_level).toLowerCase());
+        // Use != null so that access_level 0 (Super Admin) is not treated as falsy
+        if (row.access_level != null && row.access_level !== '') {
+            $('#uaAccessLevel').val(String(row.access_level));
         }
-        if (row.access_status !== undefined && row.access_status !== null) {
+        if (row.access_status != null) {
             $('#uaAccessStatus').val(String(row.access_status));
         }
     }
@@ -110,7 +114,8 @@ $(document).ready(function () {
         }
 
         rows.forEach(function (row) {
-            const label = row.access_level_label && row.access_level
+            // access_level 0 (Super Admin) is valid but falsy — check explicitly
+            const label = row.access_level_label && row.access_level != null && row.access_level !== ''
                 ? `Current: ${row.access_level_label}`
                 : 'No access assigned yet';
 
@@ -252,8 +257,12 @@ $(document).ready(function () {
         userAccessOpeningForEdit = true;
         resetModal();
         selectEmployee(row);
-        $('#uaAccessLevel').val(String(row.access_level || '').toLowerCase());
-        $('#uaAccessStatus').val(String(row.access_status || '1'));
+        if (row.access_level != null && row.access_level !== '') {
+            $('#uaAccessLevel').val(String(row.access_level));
+        }
+        $('#uaAccessStatus').val(String(row.access_status ?? '1'));
+        $('#uaSearchSection').addClass('d-none');
+        $('#userAccessModalTitle').text('Edit User Access');
         $('#userAccessModal').modal('show');
     });
 

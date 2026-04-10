@@ -119,27 +119,32 @@
 <div class="modal fade" id="bulkCategoryItemModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered" role="document">
         <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title" id="bulkCategoryItemModalLabel">Bulk Assign Category</h5>
+
+            <div class="modal-header border-bottom">
+                <div class="d-flex align-items-center gap-2">
+                    <div>
+                        <h5 class="modal-title mb-0">Assign Category</h5>
+                    </div>
+                </div>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form id="bulkCategoryItemForm">
-                <div class="modal-body">
+                <div class="modal-body px-4 py-3">
                     <div class="alert alert-warning d-flex align-items-center" role="alert">
                         <i class="bx bx-info-circle me-2"></i>
                         <div>This will assign the selected category to all checked items.</div>
                     </div>
                     <div class="mb-3">
-                        <label for="bulkCategorySelect" class="form-label">Category <span class="text-danger">*</span></label>
+                        <label for="bulkCategorySelect" class="form-label fw-semibold">Category <span class="text-danger">*</span></label>
                         <select class="form-select" id="bulkCategorySelect" name="category_id" required>
                             <option value="">-- Select Category --</option>
                         </select>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <div class="modal-footer border-top bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-success">
-                        <i class="bx bx-check-double"></i> Assign to Selected Items
+                        <i class="bx bx-check-double me-1"></i>Assign to Selected Items
                     </button>
                 </div>
             </form>
@@ -151,35 +156,37 @@
 <div class="modal fade" id="categoryItemModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered" role="document">
         <div class="modal-content">
-            <div class="modal-header">
+            <div class="modal-header border-bottom">
                 <h5 class="modal-title" id="categoryItemModalLabel">Assign Category</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form id="categoryItemForm">
-                <div class="modal-body">
+                <div class="modal-body px-4 py-3">
                     <input type="hidden" id="categoryItemId" name="id">
                     <input type="hidden" id="accountIdHidden" name="account_id">
                     <div class="mb-3">
-                        <label for="lineItem" class="form-label">Account Name <span class="text-danger">*</span></label>
+                        <label for="lineItem" class="form-label fw-semibold">Account Name</label>
                         <input type="text" class="form-control" id="lineItem" disabled>
                     </div>
                     <div class="mb-3">
-                        <label for="categorySelect" class="form-label">Category <span class="text-danger">*</span></label>
+                        <label for="categorySelect" class="form-label fw-semibold">Category <span class="text-danger">*</span></label>
                         <select class="form-select" id="categorySelect" name="category_id" required>
                             <option value="">-- Select Category --</option>
                         </select>
                     </div>
                     <div class="mb-3" id="categoryItemStatusDiv" style="display: none;">
-                        <label for="categoryItemStatus" class="form-label">Status</label>
+                        <label for="categoryItemStatus" class="form-label fw-semibold">Status</label>
                         <select class="form-select" id="categoryItemStatus" name="status">
                             <option value="ACTIVE">ACTIVE</option>
                             <option value="INACTIVE">INACTIVE</option>
                         </select>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-primary" id="categoryItemSubmitBtn">Save</button>
+                <div class="modal-footer border-top bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="categoryItemSubmitBtn">
+                        <i class="bx bx-save me-1"></i>Save
+                    </button>
                 </div>
             </form>
         </div>
@@ -248,8 +255,10 @@
                     </div>
                 </div>
                 <div class="modal-footer border-top bg-light">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-primary" id="categorySubmitBtn">Save</button>
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="categorySubmitBtn">
+                        <i class="bx bx-save me-1"></i>Save
+                    </button>
                 </div>
             </form>
         </div>

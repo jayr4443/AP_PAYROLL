@@ -373,15 +373,15 @@ class CostCenterController
 
             if ($result['success']) {
                 $this->logs->insert(
-                    "Bulk Import",
+                    "Add",
                     "tbl_costcenter",
                     null,
-                    "Bulk imported {$result['inserted']} cost center records"
+                    "Added {$result['inserted']} cost center records"
                 );
 
                 Response::json([
                     'status' => 'success',
-                    'message' => "Successfully imported {$result['inserted']} cost center records"
+                    'message' => "Successfully added {$result['inserted']} cost center records"
                 ]);
             } else {
                 // Show first error in message for debugging

@@ -1,12 +1,16 @@
 <?php
 class AccessControl
 {
-    public const ACCESS_UPLOAD = 'upload';
-    public const ACCESS_GENERATE = 'generate';
-    /** Master data, payroll upload, reports & accrual — not User Access maintenance. */
-    public const ACCESS_ADMIN = 'admin';
-    /** Full access including User Access maintenance. */
-    public const ACCESS_ALL = 'all';
+    /** 0 = Super Admin — full access including User Access and Audit Trail. */
+    public const ACCESS_ALL = 0;
+    /** 1 = Admin — master data, payroll upload, reports & accrual. Excludes User Access and Audit Trail. */
+    public const ACCESS_ADMIN = 1;
+    /** 2 = Payroll — upload only. */
+    public const ACCESS_UPLOAD = 2;
+    /** 3 = Accounting — generate reports and accrual. */
+    public const ACCESS_GENERATE = 3;
+
+    private const VALID_LEVELS = [self::ACCESS_ALL, self::ACCESS_ADMIN, self::ACCESS_UPLOAD, self::ACCESS_GENERATE];
 
     private const ALLOWED_DEPARTMENT_IDS = [64, 1, 14, 22, 65];
     private const ALLOWED_POSITION_IDS = [317, 318, 106, 5, 6, 284, 285, 3, 287, 7];
@@ -26,46 +30,37 @@ class AccessControl
     public static function getAccessLevelOptions(): array
     {
         return [
-            self::ACCESS_UPLOAD => 'Payroll',
+            self::ACCESS_UPLOAD   => 'Payroll',
             self::ACCESS_GENERATE => 'Accounting',
-            self::ACCESS_ADMIN => 'Admin',
-            self::ACCESS_ALL => 'Super Admin',
+            self::ACCESS_ADMIN    => 'Admin',
+            self::ACCESS_ALL      => 'Super Admin',
         ];
     }
 
-    public static function normalizeAccessLevel(?string $level): ?string
+    /**
+     * Validates and returns the access level as an int, or null if invalid.
+     * Accepts int or numeric string (as PDO returns DB columns as strings).
+     *
+     * @param mixed $level
+     */
+    public static function normalizeAccessLevel($level): ?int
     {
-        $value = strtolower(trim((string)$level));
-        if ($value === '') {
+        if ($level === null || $level === '') {
             return null;
         }
 
-        $aliases = [
-            'upload' => self::ACCESS_UPLOAD,
-            'upload_only' => self::ACCESS_UPLOAD,
-            'uploader' => self::ACCESS_UPLOAD,
-            'payroll' => self::ACCESS_UPLOAD,
-            'generate' => self::ACCESS_GENERATE,
-            'generation' => self::ACCESS_GENERATE,
-            'generate_accrual' => self::ACCESS_GENERATE,
-            'generate+accrual' => self::ACCESS_GENERATE,
-            'accounting' => self::ACCESS_GENERATE,
-            'admin' => self::ACCESS_ADMIN,
-            'all' => self::ACCESS_ALL,
-            'super_admin' => self::ACCESS_ALL,
-            'superadmin' => self::ACCESS_ALL,
-            'full' => self::ACCESS_ALL,
-            'full_access' => self::ACCESS_ALL,
-        ];
-
-        return $aliases[$value] ?? null;
+        $int = (int)$level;
+        return in_array($int, self::VALID_LEVELS, true) ? $int : null;
     }
 
-    public static function getAccessLevelLabel(?string $level): string
+    /** @param mixed $level */
+    public static function getAccessLevelLabel($level): string
     {
         $normalized = self::normalizeAccessLevel($level);
-        $labels = self::getAccessLevelOptions();
-        return $labels[$normalized] ?? 'No Access';
+        if ($normalized === null) {
+            return 'No Access';
+        }
+        return self::getAccessLevelOptions()[$normalized] ?? 'No Access';
     }
 
     public static function isEligibleByOrg(int $departmentId, int $positionId): bool
@@ -80,7 +75,8 @@ class AccessControl
             && in_array($positionId, self::BOOTSTRAP_ADMIN_POSITION_IDS, true);
     }
 
-    public static function resolveAccessLevel(int $departmentId, int $positionId, ?string $assignedLevel, int $assignedStatus = 0): ?string
+    /** @param mixed $assignedLevel */
+    public static function resolveAccessLevel(int $departmentId, int $positionId, $assignedLevel, int $assignedStatus = 0): ?int
     {
         if (!self::isEligibleByOrg($departmentId, $positionId)) {
             return null;

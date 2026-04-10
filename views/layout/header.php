@@ -41,6 +41,18 @@ $currentUserMeta = trim(implode(' | ', array_filter([
     (string)($_SESSION['user']['department'] ?? ''),
     (string)($_SESSION['user']['access_level_label'] ?? ''),
 ])));
+
+// Initials avatar — first letter of firstname + first letter of lastname
+$_avatarFirst = strtoupper(substr((string)($_SESSION['user']['firstname'] ?? ''), 0, 1));
+$_avatarLast  = strtoupper(substr((string)($_SESSION['user']['lastname']  ?? ''), 0, 1));
+$_avatarInitials = $_avatarFirst . $_avatarLast;
+if ($_avatarInitials === '') {
+    $_avatarInitials = strtoupper(substr($currentUserName, 0, 2));
+}
+// Deterministic Sneat colour based on first initial
+$_avatarPalette = ['primary', 'success', 'info', 'warning', 'danger', 'secondary'];
+$_avatarColor   = 'bg-label-' . $_avatarPalette[ord(strtolower($_avatarFirst ?: 'a')) % count($_avatarPalette)];
+
 $canUpload = AccessControl::canAccessController($_SESSION['user'], 'payrollupload');
 $canGenerate = AccessControl::canAccessController($_SESSION['user'], 'payrollreport');
 $canAdmin = AccessControl::canAccessController($_SESSION['user'], 'companycode');
@@ -301,7 +313,9 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
                     <li class="nav-item navbar-dropdown dropdown-user dropdown me-3">
                     <a class="nav-link dropdown-toggle hide-arrow" href="javascript:void(0);" data-bs-toggle="dropdown">
                         <div class="avatar">
-                        <img src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/img/avatars/1.png" alt class="w-px-40 h-auto rounded-circle" />
+                            <span class="avatar-initial rounded-circle <?php echo $_avatarColor; ?>" style="font-weight:700;">
+                                <?php echo htmlspecialchars($_avatarInitials, ENT_QUOTES); ?>
+                            </span>
                         </div>
                     </a>
                     <ul class="dropdown-menu dropdown-menu-end">
@@ -310,7 +324,9 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
                             <div class="d-flex">
                             <div class="flex-shrink-0 me-3">
                                 <div class="avatar">
-                                <img src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/img/avatars/1.png" alt class="w-px-40 h-auto rounded-circle" />
+                                    <span class="avatar-initial rounded-circle <?php echo $_avatarColor; ?>" style="font-weight:700;">
+                                        <?php echo htmlspecialchars($_avatarInitials, ENT_QUOTES); ?>
+                                    </span>
                                 </div>
                             </div>
                             <div class="flex-grow-1">

@@ -322,15 +322,15 @@ class ProfitCenterController
 
             if ($result['success']) {
                 $this->logs->insert(
-                    "Bulk Import",
+                    "Add",
                     "tbl_profitcenter",
                     null,
-                    "Bulk imported {$result['inserted']} profit center records"
+                    "Added {$result['inserted']} profit center records"
                 );
 
                 Response::json([
                     'status' => 'success',
-                    'message' => "Successfully imported {$result['inserted']} profit center records"
+                    'message' => "Successfully added {$result['inserted']} profit center records"
                 ]);
             } else {
                 Response::json([

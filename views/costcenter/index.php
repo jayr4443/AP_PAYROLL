@@ -127,7 +127,16 @@
         <div class="modal-content">
 
             <div class="modal-header border-bottom">
-                <h5 class="modal-title mb-0">Add Cost Center</h5>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="avatar avatar-sm">
+                        <span class="avatar-initial rounded bg-label-success">
+                            <i class="bx bx-plus"></i>
+                        </span>
+                    </span>
+                    <div>
+                        <h5 class="modal-title mb-0">Add Cost Center</h5>
+                    </div>
+                </div>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
 
@@ -201,7 +210,6 @@
                     </span>
                     <div>
                         <h5 class="modal-title mb-0">Edit Cost Center</h5>
-                        <small class="text-muted">Update the details below</small>
                     </div>
                 </div>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -285,6 +293,11 @@
 
             <div class="modal-header border-bottom">
                 <div class="d-flex align-items-center gap-2">
+                    <span class="avatar avatar-sm">
+                        <span class="avatar-initial rounded bg-label-success">
+                            <i class="bx bx-plus"></i>
+                        </span>
+                    </span>
                     <div>
                         <h5 class="modal-title mb-0">Add Store</h5>
                     </div>

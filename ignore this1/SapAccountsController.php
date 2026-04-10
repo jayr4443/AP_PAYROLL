@@ -403,15 +403,15 @@ class SapAccountsController
 
             if ($result['success']) {
                 $this->logs->insert(
-                    "Bulk Import",
+                    "Add",
                     "tbl_sap_accounts",
                     null,
-                    "Bulk imported {$result['updated']} SAP account records via Excel"
+                    "Added {$result['updated']} SAP account records via Excel"
                 );
 
                 Response::json([
                     'status' => 'success',
-                    'message' => "Successfully imported {$result['updated']} SAP account records"
+                    'message' => "Successfully added {$result['updated']} SAP account records"
                 ]);
             } else {
                 Response::json([

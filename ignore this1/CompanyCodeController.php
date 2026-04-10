@@ -285,15 +285,15 @@ class CompanyCodeController
 
             if ($result['success']) {
                 $this->logs->insert(
-                    "Bulk Import",
+                    "Add",
                     "tbl_companycode",
                     null,
-                    "Bulk imported {$result['inserted']} company code records"
+                    "Added {$result['inserted']} company code records"
                 );
 
                 Response::json([
                     'status' => 'success',
-                    'message' => "Successfully imported {$result['inserted']} company code records"
+                    'message' => "Successfully added {$result['inserted']} company code records"
                 ]);
             } else {
                 Response::json([

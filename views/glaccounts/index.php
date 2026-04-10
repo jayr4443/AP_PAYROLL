@@ -65,6 +65,11 @@
 
             <div class="modal-header border-bottom">
                 <div class="d-flex align-items-center gap-2">
+                    <span class="avatar avatar-sm">
+                        <span class="avatar-initial rounded bg-label-success">
+                            <i class="bx bx-plus"></i>
+                        </span>
+                    </span>
                     <div>
                         <h5 class="modal-title mb-0">Add GL Account</h5>
                     </div>
@@ -140,6 +145,11 @@
 
             <div class="modal-header border-bottom">
                 <div class="d-flex align-items-center gap-2">
+                    <span class="avatar avatar-sm">
+                        <span class="avatar-initial rounded bg-label-warning">
+                            <i class="bx bx-edit-alt"></i>
+                        </span>
+                    </span>
                     <div>
                         <h5 class="modal-title mb-0">Edit GL Account</h5>
                     </div>

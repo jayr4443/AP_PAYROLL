@@ -324,15 +324,15 @@ class CounterController
 
             if ($result['success']) {
                 $this->logs->insert(
-                    "Bulk Import",
+                    "Add",
                     "tbl_counter",
                     null,
-                    "Bulk imported {$result['inserted']} counter records"
+                    "Added {$result['inserted']} counter records"
                 );
 
                 Response::json([
                     'status' => 'success',
-                    'message' => "Successfully imported {$result['inserted']} counter records"
+                    'message' => "Successfully added {$result['inserted']} counter records"
                 ]);
             } else {
                 Response::json([

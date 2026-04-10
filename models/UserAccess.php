@@ -15,7 +15,7 @@ class UserAccess extends Database
         $sql = "CREATE TABLE IF NOT EXISTS tbl_user_access (
                     access_id INT PRIMARY KEY AUTO_INCREMENT,
                     employee_id INT NOT NULL,
-                    access_level VARCHAR(20) NOT NULL,
+                    access_level TINYINT NOT NULL,
                     access_status TINYINT(1) NOT NULL DEFAULT 1,
                     assigned_by_employee_id INT NULL,
                     updated_by_employee_id INT NULL,
@@ -224,7 +224,7 @@ class UserAccess extends Database
             $stmt = $conn->prepare($sql);
             return $stmt->execute([
                 'employee_id' => (int)$data['employee_id'],
-                'access_level' => $data['access_level'],
+                'access_level' => (int)$data['access_level'],
                 'access_status' => (int)$data['access_status'],
                 'assigned_by_employee_id' => !empty($data['assigned_by_employee_id']) ? (int)$data['assigned_by_employee_id'] : null,
                 'updated_by_employee_id' => !empty($data['updated_by_employee_id']) ? (int)$data['updated_by_employee_id'] : null,

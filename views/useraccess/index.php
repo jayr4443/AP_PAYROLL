@@ -11,6 +11,7 @@
                 </span>
                 <div>
                     <h5 class="mb-0 fw-bold">User Access</h5>
+                    <small class="text-muted">Manage user access permissions</small>
                 </div>
             </div>
             <div class="d-flex align-items-center gap-2">
@@ -52,8 +53,15 @@
     <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
         <div class="modal-content">
             <div class="modal-header border-bottom">
-                <div>
-                    <h5 class="modal-title mb-0">Assign User Access</h5>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="avatar avatar-sm">
+                        <span class="avatar-initial rounded bg-label-success">
+                            <i class="bx bx-plus"></i>
+                        </span>
+                    </span>
+                    <div>
+                        <h5 class="modal-title mb-0">Add Company Code</h5>
+                    </div>
                 </div>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
@@ -64,13 +72,12 @@
                     <input type="hidden" id="uaDeptId" name="deptid">
                     <input type="hidden" id="uaPosId" name="posid">
 
-                    <div class="mb-3">
+                    <div id="uaSearchSection" class="mb-3">
                         <label for="uaSearchKeyword" class="form-label fw-semibold">Search Employee</label>
                         <div class="input-group">
                             <span class="input-group-text"><i class="bx bx-search"></i></span>
                             <input type="text" class="form-control" id="uaSearchKeyword" placeholder="Start typing name, employee ID, or email" autocomplete="off">
                         </div>
-                        <small class="text-muted">Results update as you type. Only approved department and position combinations will appear.</small>
                     </div>
 
                     <div class="list-group mb-3 d-none" id="uaSearchResults"></div>
@@ -85,12 +92,11 @@
                             <label for="uaAccessLevel" class="form-label fw-semibold">Access Level</label>
                             <select class="form-select" id="uaAccessLevel" name="access_level">
                                 <option value="">-- Select Access Level --</option>
-                                <option value="upload">Payroll (upload only)</option>
-                                <option value="generate">Accounting (generate &amp; accrual)</option>
-                                <option value="admin">Admin (all access except User Access)</option>
-                                <option value="all">Super Admin (full access)</option>
+                                <option value="2">Payroll</option>
+                                <option value="3">Accounting</option>
+                                <option value="1">Admin</option>
+                                <option value="0">Super Admin</option>
                             </select>
-                            <small class="text-muted d-block mt-1">Payroll is limited to payroll upload. Accounting adds reports and accrual. Admin includes master data and payroll tools but not this User Access screen. Super Admin may assign access to others.</small>
                         </div>
                         <div class="col-md-6">
                             <label for="uaAccessStatus" class="form-label fw-semibold">Status</label>
