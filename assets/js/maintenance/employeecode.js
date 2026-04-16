@@ -41,14 +41,14 @@ $(document).ready(function () {
                         return escHtml(val || '');
                     }
                 },
-                {
-                    data: null,
-                    render: function (row) {
-                        var parts = [row.firstname || '', row.middlename || '', row.lastname || ''];
-                        var name = parts.filter(function (p) { return p; }).join(' ');
-                        return '<span class="fw-medium">' + escHtml(name) + '</span>';
-                    }
-                },
+                // {
+                //     data: null,
+                //     render: function (row) {
+                //         var parts = [row.firstname || '', row.middlename || '', row.lastname || ''];
+                //         var name = parts.filter(function (p) { return p; }).join(' ');
+                //         return '<span class="fw-medium">' + escHtml(name) + '</span>';
+                //     }
+                // },
                 {
                     data: 'vendor_code',
                     render: function (val) {
@@ -67,11 +67,11 @@ $(document).ready(function () {
                     searchable: false,
                     className: 'text-center',
                     render: function (data, type, row) {
-                        rowCache.set(String(row.ec_id), row);
+                        if (type !== 'display') return '';
                         return '<button type="button" ' +
                             'class="btn btn-sm btn-icon btn-outline-primary edit-ec-btn" ' +
                             'title="Edit" ' +
-                            'data-id="' + escHtml(String(row.ec_id)) + '">' +
+                            'data-row="' + escHtml(JSON.stringify(row)) + '">' +
                             '<i class="bx bx-edit-alt"></i></button>';
                     }
                 }
@@ -710,48 +710,45 @@ $(document).ready(function () {
             return;
         }
 
-        var $btn = $('#btnSaveGrid');
-        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
+        var $addModal = $('#addModal');
+        $addModal.removeClass('fade');
+        $addModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save Employee Codes',
+                message:     'Are you sure you want to save ' + payload.length + ' row' + (payload.length !== 1 ? 's' : '') + '?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    var $btn = $('#btnSaveGrid');
+                    $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
 
-        $.ajax({
-            url: '../../index.php?controller=EmployeeCode&action=bulkInsert',
-            type: 'POST',
-            data: { rows: JSON.stringify(payload) },
-            dataType: 'json'
-        }).done(function (resp) {
-            if (!resp || resp.status !== 'success' || !resp.data) {
-                showToast('error', (resp && resp.message) ? resp.message : 'Bulk save failed.');
-                return;
-            }
-
-            var saved = Number(resp.data.saved || 0);
-            var failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
-            if (saved > 0) loadDataTable();
-
-            if (failures.length === 0) {
-                $('#addModal').modal('hide');
-                showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
-                return;
-            }
-
-            clearGrid();
-            failures.forEach(function (row) {
-                addGridRow(row.empid || '', row.vendor_code || '', row.customer_code || '');
+                    $.ajax({
+                        url: '../../index.php?controller=EmployeeCode&action=bulkInsert',
+                        type: 'POST',
+                        data: { rows: JSON.stringify(payload) },
+                        dataType: 'json'
+                    }).done(function (resp) {
+                        if (!resp || resp.status !== 'success' || !resp.data) {
+                            showToast('error', (resp && resp.message) ? resp.message : 'Bulk save failed.');
+                            return;
+                        }
+                        var saved    = Number(resp.data.saved || 0);
+                        var failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
+                        if (saved > 0) { loadDataTable(); }
+                        if (failures.length === 0) {
+                            showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
+                        } else {
+                            showToast('error', 'Saved ' + saved + ', ' + failures.length + ' failed: ' + (failures[0].message || 'duplicate or invalid.'));
+                        }
+                    }).fail(function (xhr) {
+                        showToast('error', (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Bulk save request failed.');
+                    }).always(function () {
+                        $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
+                    });
+                }
             });
-            renumberGrid();
-            updateGridCount();
-            batchLookupEmployees();
-            showGridError('Saved ' + saved + ' row' + (saved !== 1 ? 's' : '') + '. ' + failures.length + ' failed. ' + (failures[0].message || ''));
-            showToast('error', failures.length + ' row' + (failures.length !== 1 ? 's' : '') + ' failed. Please review and save again.');
-            focusCell(0, 0);
-        }).fail(function (xhr) {
-            var msg = (xhr && xhr.responseJSON && xhr.responseJSON.message)
-                ? xhr.responseJSON.message
-                : 'Bulk save request failed. Please try again.';
-            showToast('error', msg);
-        }).always(function () {
-            $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
         });
+        $addModal.modal('hide');
     }
 
     // ═══════════════════════════════════
@@ -759,46 +756,40 @@ $(document).ready(function () {
     // ═══════════════════════════════════
 
     $(document).on('click', '.edit-ec-btn', function () {
-        var id = String($(this).data('id'));
-        var rowData = rowCache.get(id);
-        if (!rowData) {
-            showToast('error', 'Unable to load selected row.');
-            return;
-        }
+        var tr = $(this).closest('tr');
+        var rowData = employeeCodeTable.row(tr).data();
+        if (!rowData) { showToast('error', 'Unable to load selected row.'); return; }
+
+        $('#editForm')[0].reset();
+
+        var modalEl = document.getElementById('editModal');
+        var $editModal = $(modalEl);
+        if (editModalInstance) { editModalInstance.dispose(); editModalInstance = null; }
+        modalEl.removeAttribute('aria-hidden');
+        modalEl.removeAttribute('inert');
 
         $('#editId').val(rowData.ec_id);
-
-        var parts = [rowData.empid || '', rowData.firstname || '', rowData.middlename || '', rowData.lastname || ''];
         var empLabel = (rowData.empid || '') + ' - ' + [rowData.firstname || '', rowData.middlename || '', rowData.lastname || ''].filter(function (p) { return p; }).join(' ');
         $('#editEmployee').val(empLabel);
-
         $('#editVendorCode').val(rowData.vendor_code || '');
         $('#editCustomerCode').val(rowData.customer_code || '');
 
-        var status = String(rowData.ec_status ?? '').toUpperCase().trim();
-        if (status === '1') status = 'ACTIVE';
-        if (status === '0') status = 'INACTIVE';
-        $('#editStatus').val(status);
+        $('#editStatus').val(String(rowData.ec_status ?? ''));
 
-        var modalEl = document.getElementById('editModal');
-        if (editModalInstance) {
-            editModalInstance.dispose();
-            editModalInstance = null;
-        }
-        modalEl.removeAttribute('aria-hidden');
-        modalEl.removeAttribute('inert');
+        $editModal.off('shown.bs.modal.syncSelect').one('shown.bs.modal.syncSelect', function () {
+            if (typeof window.syncSelectValue === 'function') {
+                window.syncSelectValue($('#editStatus'), rowData.ec_status);
+            }
+        });
+
         editModalInstance = new bootstrap.Modal(modalEl, { backdrop: true, keyboard: true });
         editModalInstance.show();
     });
 
     $('#editModal').on('hidden.bs.modal', function () {
-        $('#editForm')[0].reset();
         this.removeAttribute('aria-hidden');
         this.removeAttribute('inert');
-        if (editModalInstance) {
-            editModalInstance.dispose();
-            editModalInstance = null;
-        }
+        if (editModalInstance) { editModalInstance.dispose(); editModalInstance = null; }
     });
 
     $('#editForm').on('submit', function (e) {
@@ -807,9 +798,7 @@ $(document).ready(function () {
         var id = $('#editId').val().trim();
         var vendorCode = $('#editVendorCode').val().trim();
         var customerCode = $('#editCustomerCode').val().trim();
-        var ecStatus = $('#editStatus').val().trim().toUpperCase();
-        if (ecStatus === 'ACTIVE') ecStatus = '1';
-        if (ecStatus === 'INACTIVE') ecStatus = '0';
+        var ecStatus = $('#editStatus').val().trim();
 
         if (!id) {
             showToast('error', 'Invalid record.');
@@ -828,31 +817,43 @@ $(document).ready(function () {
             ec_status: ecStatus
         };
 
-        var $btn = $('#btnEditSave');
-        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
+        var $editModal = $('#editModal');
+        $editModal.removeClass('fade');
+        $editModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save Employee Code',
+                message:     'Are you sure you want to save the changes to this employee code?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    var $btn = $('#btnEditSave');
+                    $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
 
-        $.ajax({
-            url: '../../index.php?controller=EmployeeCode&action=update',
-            type: 'POST',
-            data: formData,
-            dataType: 'json',
-            success: function (response) {
-                if (response.status === 'success') {
-                    loadDataTable();
-                    if (editModalInstance) editModalInstance.hide();
-                    showToast('success', response.message);
-                } else {
-                    showToast('error', response.message);
+                    $.ajax({
+                        url: '../../index.php?controller=EmployeeCode&action=update',
+                        type: 'POST',
+                        data: formData,
+                        dataType: 'json',
+                        success: function (response) {
+                            if (response.status === 'success') {
+                                loadDataTable();
+                                showToast('success', response.message);
+                            } else {
+                                showToast('error', response.message);
+                            }
+                        },
+                        error: function (xhr) {
+                            console.error('[editForm] AJAX Error:', xhr.responseText);
+                            showToast('error', 'An error occurred. Please check the console.');
+                        },
+                        complete: function () {
+                            $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
+                        }
+                    });
                 }
-            },
-            error: function (xhr) {
-                console.error('[editForm] AJAX Error:', xhr.responseText);
-                showToast('error', 'An error occurred. Please check the console.');
-            },
-            complete: function () {
-                $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
-            }
+            });
         });
+        if (editModalInstance) { editModalInstance.hide(); } else { $editModal.modal('hide'); }
     });
 
     // ═══════════════════════════════════

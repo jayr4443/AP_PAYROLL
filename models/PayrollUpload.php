@@ -46,6 +46,7 @@ class PayrollUpload extends Database
 
             // ── Cost-center map for this company ────────────────────────
             $ccMap = $this->loadCostCenterMap($companyCodeId);
+            $deptList = $this->loadDepartmentFlatList();
 
             // ── Body rows ────────────────────────────────────────────────
             $data       = [];
@@ -66,12 +67,15 @@ class PayrollUpload extends Database
 
                 if (strtoupper($cellA) === 'SUB TOTAL' && $currentDept !== null) {
                     $ccResult = $this->resolveCostCenter($currentDept, $ccMap);
+                    $depResolved = $this->resolveDepartmentFields($currentDept, $ccResult, $deptList);
 
                     $data[] = [
                         'department'           => $currentDept,
                         'cost_center'          => $ccResult['cost_center'],
                         'cc_id'                => $ccResult['cc_id'],
                         'cc_found'             => $ccResult['found'],
+                        'department_id'        => $depResolved['department_id'],
+                        'department_name'      => $depResolved['department_name'],
 
                         'manning'              => (int)$this->numericCell($sheet, 'B', $row),
                         'overtime'             => $this->numericCell($sheet, 'D', $row),
@@ -113,15 +117,89 @@ class PayrollUpload extends Database
      * tbl_payroll_details inside a single transaction.
      */
     /**
+     * Check if a payroll run with the same key fields already exists.
+     * Keys: company_code_id + month_period + payroll_classification + run_type.
+     *
+     * @return array|null  Existing summary row, or null if no duplicate.
+     */
+    public function findDuplicate(array $header): ?array
+    {
+        try {
+            $conn = $this->connect();
+            $stmt = $conn->prepare(
+                "SELECT ps.summary_id,
+                        ps.month_period,
+                        ps.period_cover,
+                        ps.payroll_classification,
+                        ps.run_type,
+                        ps.uploaded_at,
+                        cc.company_name
+                   FROM tbl_payroll_summary ps
+                   LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
+                  WHERE ps.company_code_id      = :cid
+                    AND UPPER(ps.month_period)           = UPPER(:month_period)
+                    AND UPPER(ps.payroll_classification) = UPPER(:classification)
+                    AND UPPER(ps.run_type)               = UPPER(:run_type)
+                  ORDER BY ps.uploaded_at DESC
+                  LIMIT 1"
+            );
+            $stmt->execute([
+                'cid'            => (int)($header['company_code_id'] ?? 0),
+                'month_period'   => trim((string)($header['month_period']           ?? '')),
+                'classification' => trim((string)($header['payroll_classification'] ?? '')),
+                'run_type'       => trim((string)($header['run_type']               ?? '')),
+            ]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            return $row ?: null;
+        } catch (Throwable $e) {
+            error_log('[PayrollUpload::findDuplicate] ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Delete an existing payroll summary and all its child records.
+     * Child tables (tbl_payroll_details, tbl_payroll_adjustments) should have
+     * ON DELETE CASCADE; this method handles it explicitly as a safety net.
+     */
+    public function deleteSummary(int $summaryId): void
+    {
+        $conn = $this->connect();
+        $conn->beginTransaction();
+        try {
+            foreach (['tbl_payroll_adjustments', 'tbl_payroll_details'] as $tbl) {
+                $conn->prepare("DELETE FROM {$tbl} WHERE summary_id = :id")
+                     ->execute(['id' => $summaryId]);
+            }
+            $conn->prepare("DELETE FROM tbl_payroll_summary WHERE summary_id = :id")
+                 ->execute(['id' => $summaryId]);
+            $conn->commit();
+        } catch (Throwable $e) {
+            if ($conn->inTransaction()) $conn->rollBack();
+            error_log('[PayrollUpload::deleteSummary] ' . $e->getMessage());
+            throw $e;
+        }
+    }
+
+    /**
      * Save payroll summary, department details, and employee deduction adjustments
      * in a single atomic transaction.
      *
      * @param array $header     Parsed header fields
      * @param array $data       Payroll register rows (Sheet 1)
      * @param array $deductions Deduction register rows (Sheet 2) — optional
+     * @param bool  $override   If true and a duplicate exists, delete it first
      */
-    public function saveSummaryAndDetails(array $header, array $data, array $deductions = []): array
+    public function saveSummaryAndDetails(array $header, array $data, array $deductions = [], bool $override = false): array
     {
+        // Delete the existing record before re-inserting if this is an override
+        if ($override) {
+            $existing = $this->findDuplicate($header);
+            if ($existing) {
+                $this->deleteSummary((int)$existing['summary_id']);
+            }
+        }
+
         $conn = $this->connect();
 
         try {
@@ -144,13 +222,13 @@ class PayrollUpload extends Database
 
             // ── 2. Insert payroll details (department rows) ──────────────────
             $detailSql = "INSERT INTO tbl_payroll_details
-                (summary_id, cc_id, manning, overtime, gross_income,
+                (summary_id, cc_id, department_id, department_name, manning, overtime, gross_income,
                  sss, sss_mpf, phic, hdmf, additional_hdmf, wtax,
                  sss_cal_loan_total, hdmf_cal_loan_total, other_loan_deductions,
                  total_deductions, net_pay,
                  sss_ec_share, sss_er_share, sss_mpf_er, phic_er_share, hdmf_er_share)
                 VALUES
-                (:summary_id, :cc_id, :manning, :overtime, :gross_income,
+                (:summary_id, :cc_id, :department_id, :department_name, :manning, :overtime, :gross_income,
                  :sss, :sss_mpf, :phic, :hdmf, :additional_hdmf, :wtax,
                  :sss_cal_loan_total, :hdmf_cal_loan_total, :other_loan_deductions,
                  :total_deductions, :net_pay,
@@ -160,8 +238,26 @@ class PayrollUpload extends Database
 
             foreach ($data as $row) {
                 $ccId = ($row['cc_id'] > 0) ? (int)$row['cc_id'] : null;
+                $depId = isset($row['department_id']) && (int)$row['department_id'] > 0
+                    ? (int)$row['department_id']
+                    : null;
+                $depNameRaw = isset($row['department_name']) ? trim((string)$row['department_name']) : '';
+                $depName = $depNameRaw !== ''
+                    ? (function_exists('mb_substr') ? mb_substr($depNameRaw, 0, 150) : substr($depNameRaw, 0, 150))
+                    : null;
+
                 $dStmt->bindValue(':summary_id',            $summaryId,                   PDO::PARAM_INT);
                 $dStmt->bindValue(':cc_id',                 $ccId,                        PDO::PARAM_INT);
+                if ($depId === null) {
+                    $dStmt->bindValue(':department_id', null, PDO::PARAM_NULL);
+                } else {
+                    $dStmt->bindValue(':department_id', $depId, PDO::PARAM_INT);
+                }
+                if ($depName === null || $depName === '') {
+                    $dStmt->bindValue(':department_name', null, PDO::PARAM_NULL);
+                } else {
+                    $dStmt->bindValue(':department_name', $depName);
+                }
                 $dStmt->bindValue(':manning',               (int)$row['manning'],         PDO::PARAM_INT);
                 $dStmt->bindValue(':overtime',              (float)$row['overtime']);
                 $dStmt->bindValue(':gross_income',          (float)$row['gross_income']);
@@ -390,8 +486,8 @@ class PayrollUpload extends Database
     {
         $conn = $this->connect();
         $stmt = $conn->prepare(
-            "SELECT cc_id, cost_center, department, store_name
-               FROM vw_cost_center_details
+            "SELECT cc_id, cost_center, department, store_name, department_id
+               FROM vw_cost_center
               WHERE company_code_id = :cid
                 AND cc_status = 1"
         );
@@ -404,10 +500,12 @@ class PayrollUpload extends Database
         ];
 
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $did = isset($row['department_id']) ? (int)$row['department_id'] : 0;
             $entry = [
-                'cc_id'       => (int)$row['cc_id'],
-                'cost_center' => (string)$row['cost_center'],
-                'keys'        => [],
+                'cc_id'          => (int)$row['cc_id'],
+                'cost_center'    => (string)$row['cost_center'],
+                'department_id'  => $did > 0 ? $did : null,
+                'keys'           => [],
             ];
 
             foreach ([(string)($row['department'] ?? ''), (string)($row['store_name'] ?? '')] as $label) {
@@ -756,15 +854,210 @@ class PayrollUpload extends Database
 
     private function foundCostCenter(array $entry): array
     {
+        $did = isset($entry['department_id']) ? (int)$entry['department_id'] : 0;
+
         return [
-            'cc_id'       => (int)$entry['cc_id'],
-            'cost_center' => (string)$entry['cost_center'],
-            'found'       => true,
+            'cc_id'         => (int)$entry['cc_id'],
+            'cost_center'   => (string)$entry['cost_center'],
+            'found'         => true,
+            'department_id' => $did > 0 ? $did : null,
         ];
     }
 
     private function notFoundCostCenter(): array
     {
-        return ['cc_id' => 0, 'cost_center' => 'NOT FOUND', 'found' => false];
+        return [
+            'cc_id'         => 0,
+            'cost_center'   => 'NOT FOUND',
+            'found'         => false,
+            'department_id' => null,
+        ];
+    }
+
+    /**
+     * Re-resolve a department label against current cost-center maintenance (e.g. after user adds a CC).
+     *
+     * @return ?array{cc_id: int, cost_center: string}
+     */
+    public function tryResolveCostCenter(int $companyCodeId, string $departmentLabel): ?array
+    {
+        if ($companyCodeId <= 0) {
+            return null;
+        }
+        $label = trim($departmentLabel);
+        if ($label === '') {
+            return null;
+        }
+        $map = $this->loadCostCenterMap($companyCodeId);
+        $r   = $this->resolveCostCenter($label, $map);
+        if (!empty($r['found']) && (int)$r['cc_id'] > 0) {
+            return [
+                'cc_id'        => (int)$r['cc_id'],
+                'cost_center'  => (string)$r['cost_center'],
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * All departments in maintenance (tbl_department + central name) for name matching.
+     *
+     * @return list<array{department_id: int, department: string}>
+     */
+    private function loadDepartmentFlatList(): array
+    {
+        try {
+            $conn = $this->connect();
+            $stmt = $conn->query(
+                "SELECT d.department_id, cd.department
+                   FROM tbl_department d
+                   INNER JOIN db_appraisal.tbl_department cd ON d.central_dept_id = cd.id"
+            );
+
+            return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (Throwable $e) {
+            error_log('[PayrollUpload::loadDepartmentFlatList] ' . $e->getMessage());
+
+            return [];
+        }
+    }
+
+    /**
+     * Resolve department_id / department_name for tbl_payroll_details.
+     * Prefer department linked from cost center; else match maintenance by name;
+     * else store Excel label in department_name only.
+     *
+     * @param list<array{department_id: int, department: string}> $deptList
+     *
+     * @return array{department_id: ?int, department_name: ?string}
+     */
+    private function resolveDepartmentFields(string $excelDeptName, array $ccResult, array $deptList): array
+    {
+        if (!empty($ccResult['found']) && !empty($ccResult['department_id'])) {
+            return [
+                'department_id'   => (int)$ccResult['department_id'],
+                'department_name' => null,
+            ];
+        }
+
+        $m = $this->matchDepartmentInMaintenance($excelDeptName, $deptList);
+        if ($m !== null) {
+            return [
+                'department_id'   => (int)$m['department_id'],
+                'department_name' => null,
+            ];
+        }
+
+        $trim = trim($excelDeptName);
+        if ($trim === '') {
+            return ['department_id' => null, 'department_name' => null];
+        }
+
+        $stored = function_exists('mb_substr')
+            ? mb_substr($trim, 0, 150)
+            : substr($trim, 0, 150);
+
+        return [
+            'department_id'   => null,
+            'department_name' => $stored,
+        ];
+    }
+
+    /**
+     * Match Excel department label to maintenance (same normalization strategy as cost centers).
+     *
+     * @param list<array{department_id: int, department: string}> $deptList
+     *
+     * @return ?array{department_id: int, department: string}
+     */
+    private function matchDepartmentInMaintenance(string $deptName, array $deptList): ?array
+    {
+        $key = $this->normalize($deptName);
+        if ($key === '') {
+            return null;
+        }
+
+        $exactMatches = [];
+        foreach ($deptList as $row) {
+            if ($this->normalize((string)($row['department'] ?? '')) === $key) {
+                $exactMatches[] = $row;
+            }
+        }
+        if (count($exactMatches) === 1) {
+            return [
+                'department_id' => (int)$exactMatches[0]['department_id'],
+                'department'    => (string)$exactMatches[0]['department'],
+            ];
+        }
+        if (count($exactMatches) > 1) {
+            return null;
+        }
+
+        $partialMatches = [];
+        foreach ($deptList as $row) {
+            $entryKey = $this->normalize((string)($row['department'] ?? ''));
+            if ($entryKey === '') {
+                continue;
+            }
+            if (strpos($entryKey, $key) !== false || strpos($key, $entryKey) !== false) {
+                $partialMatches[(int)$row['department_id']] = $row;
+            }
+        }
+        if (count($partialMatches) === 1) {
+            $row = array_values($partialMatches)[0];
+
+            return [
+                'department_id' => (int)$row['department_id'],
+                'department'  => (string)$row['department'],
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Lightweight rows for Payroll Upload "submitted files" panel (saved runs in DB).
+     * @param int[] $ids summary_id values in the order requested
+     */
+    public function getSummariesMetaByIds(array $ids): array
+    {
+        $ids = array_values(array_filter(array_map('intval', $ids), static fn ($id) => $id > 0));
+        if ($ids === []) {
+            return [];
+        }
+
+        try {
+            $conn = $this->connect();
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $stmt         = $conn->prepare(
+                "SELECT ps.summary_id,
+                        ps.month_period,
+                        ps.period_cover,
+                        ps.payroll_classification,
+                        ps.run_type,
+                        ps.uploaded_at,
+                        cc.company_name,
+                        cc.company_code
+                   FROM tbl_payroll_summary ps
+                   LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
+                  WHERE ps.summary_id IN ({$placeholders})"
+            );
+            $stmt->execute($ids);
+            $byId = [];
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $byId[(int)$row['summary_id']] = $row;
+            }
+            $ordered = [];
+            foreach ($ids as $id) {
+                if (isset($byId[$id])) {
+                    $ordered[] = $byId[$id];
+                }
+            }
+            return $ordered;
+        } catch (Throwable $e) {
+            error_log('[PayrollUpload::getSummariesMetaByIds] ' . $e->getMessage());
+            return [];
+        }
     }
 }

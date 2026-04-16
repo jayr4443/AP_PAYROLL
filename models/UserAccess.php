@@ -1,12 +1,14 @@
 <?php
 require_once 'core/Database.php';
 require_once 'core/AccessControl.php';
+require_once __DIR__ . '/UserRole.php';
 
 class UserAccess extends Database
 {
     public function __construct()
     {
         parent::__construct();
+        new UserRole();
         $this->ensureTable();
     }
 
@@ -15,7 +17,7 @@ class UserAccess extends Database
         $sql = "CREATE TABLE IF NOT EXISTS tbl_user_access (
                     access_id INT PRIMARY KEY AUTO_INCREMENT,
                     employee_id INT NOT NULL,
-                    access_level TINYINT NOT NULL,
+                    access_level INT NULL,
                     access_status TINYINT(1) NOT NULL DEFAULT 1,
                     assigned_by_employee_id INT NULL,
                     updated_by_employee_id INT NULL,
@@ -26,7 +28,14 @@ class UserAccess extends Database
                     KEY idx_user_access_status (access_status)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
 
-        $this->connect()->exec($sql);
+        $conn = $this->connect();
+        $conn->exec($sql);
+
+        try {
+            $conn->exec('ALTER TABLE tbl_user_access MODIFY access_level INT NULL');
+        } catch (Throwable $e) {
+            // Table may already match or lack permission; ignore
+        }
     }
 
     public function getByEmployeeId(int $employeeId): ?array
@@ -244,7 +253,7 @@ class UserAccess extends Database
     {
         try {
             $conn = $this->connect();
-            $level = AccessControl::ACCESS_GENERATE;
+            $level = AccessControl::ROLE_ACCOUNTING;
 
             $sql = "SELECT e.email,
                            e.firstname,
@@ -289,6 +298,89 @@ class UserAccess extends Database
             return $out;
         } catch (Throwable $e) {
             error_log('[UserAccess::getActiveAccountingNotificationRecipients] ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Returns email addresses for all active Super Admin (role_id 1) and Admin (2) users.
+     * Used as CC recipients when sending payroll upload notifications.
+     *
+     * @return string[]  Plain email strings ready for Mailer::sendMail() $cc param
+     */
+    public function getActiveAdminCcEmails(): array
+    {
+        try {
+            $conn = $this->connect();
+            $sql  = "SELECT DISTINCT TRIM(e.email) AS email
+                       FROM tbl_user_access ua
+                       INNER JOIN db_appraisal.tbl_employeelist e ON e.id = ua.employee_id
+                      WHERE ua.access_level IN (
+                              :super_admin,
+                              :admin
+                            )
+                        AND ua.access_status = 1
+                        AND e.email IS NOT NULL
+                        AND TRIM(e.email) <> ''";
+
+            $stmt = $conn->prepare($sql);
+            $stmt->execute([
+                'super_admin' => AccessControl::ROLE_SUPER_ADMIN,
+                'admin'       => AccessControl::ROLE_ADMIN,
+            ]);
+
+            return array_values(array_filter(
+                array_map('trim', $stmt->fetchAll(PDO::FETCH_COLUMN)),
+                fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL) !== false
+            ));
+        } catch (Throwable $e) {
+            error_log('[UserAccess::getActiveAdminCcEmails] ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Returns employee_id values for all active accounting users.
+     * Used by the notification system to send in-app alerts on payroll upload.
+     *
+     * @return int[]
+     */
+    public function getActiveAccountingEmployeeIds(): array
+    {
+        try {
+            $sql  = "SELECT employee_id FROM tbl_user_access
+                     WHERE access_level = :level AND access_status = 1";
+            $stmt = $this->connect()->prepare($sql);
+            $stmt->execute(['level' => AccessControl::ROLE_ACCOUNTING]);
+            return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+        } catch (Throwable $e) {
+            error_log('[UserAccess::getActiveAccountingEmployeeIds] ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Active users whose access_level is in $levels (e.g. Super Admin + Admin).
+     *
+     * @param int[] $levels
+     * @return int[]
+     */
+    public function getActiveEmployeeIdsByAccessLevels(array $levels): array
+    {
+        $levels = array_values(array_unique(array_filter(array_map('intval', $levels))));
+        if ($levels === []) {
+            return [];
+        }
+
+        try {
+            $placeholders = implode(',', array_fill(0, count($levels), '?'));
+            $sql          = "SELECT employee_id FROM tbl_user_access
+                             WHERE access_status = 1 AND access_level IN ({$placeholders})";
+            $stmt = $this->connect()->prepare($sql);
+            $stmt->execute($levels);
+            return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+        } catch (Throwable $e) {
+            error_log('[UserAccess::getActiveEmployeeIdsByAccessLevels] ' . $e->getMessage());
             return [];
         }
     }

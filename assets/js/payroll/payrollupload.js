@@ -32,13 +32,124 @@ $(document).ready(function () {
     function show($el) { $el.removeClass('d-none'); }
     function hide($el) { $el.addClass('d-none');    }
 
+    function escapeHtml(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    /** Remove deep-link params after loading so refresh is clean */
+    function stripSubmittedParamsFromUrl() {
+        try {
+            const u = new URL(window.location.href);
+            if (!u.searchParams.has('summary_ids') && !u.searchParams.has('fn')) {
+                return;
+            }
+            u.searchParams.delete('summary_ids');
+            u.searchParams.delete('fn');
+            const qs  = u.searchParams.toString();
+            const next = u.pathname + (qs ? '?' + qs : '') + u.hash;
+            window.history.replaceState({}, '', next);
+        } catch (e) { /* ignore */ }
+    }
+
+    /** Notification link: ?summary_ids=1,2&fn=… — show saved runs in the system */
+    function tryLoadSubmittedFromUrl() {
+        const params = new URLSearchParams(window.location.search);
+        const raw    = (params.get('summary_ids') || '').trim();
+        if (!raw) {
+            return;
+        }
+
+        const fnParam = params.get('fn');
+        let filenames = [];
+        if (fnParam) {
+            try {
+                const parsed = JSON.parse(fnParam);
+                filenames = Array.isArray(parsed) ? parsed : [];
+            } catch (e1) {
+                try {
+                    const parsed = JSON.parse(decodeURIComponent(fnParam));
+                    filenames = Array.isArray(parsed) ? parsed : [];
+                } catch (e2) {
+                    filenames = [];
+                }
+            }
+        }
+
+        $.ajax({
+            url:         '../../index.php?controller=PayrollUpload&action=getSubmittedSummariesMeta',
+            type:        'GET',
+            data:        { summary_ids: raw },
+            dataType:    'json',
+            success:     function (res) {
+                if (res.status !== 'success' || !res.data || !res.data.length) {
+                    showToast('warning', 'Could not load details for your submitted payroll.');
+                    stripSubmittedParamsFromUrl();
+                    return;
+                }
+                const ids = raw.split(',').map(function (s) {
+                    return parseInt(String(s).trim(), 10);
+                }).filter(function (id) {
+                    return id > 0;
+                });
+                const fnBySid = {};
+                ids.forEach(function (id, i) {
+                    if (filenames[i]) {
+                        fnBySid[id] = filenames[i];
+                    }
+                });
+
+                let rows = '';
+                res.data.forEach(function (row) {
+                    const sid   = parseInt(row.summary_id, 10);
+                    const fname = fnBySid[sid]
+                        ? escapeHtml(fnBySid[sid])
+                        : '<span class="text-muted">—</span>';
+                    rows += '<tr>'
+                        + '<td class="text-break">' + fname + '</td>'
+                        + '<td>' + escapeHtml(row.company_name || '—') + '</td>'
+                        + '<td>' + escapeHtml(row.month_period || '—') + '</td>'
+                        + '<td>' + escapeHtml(row.payroll_classification || '—') + '</td>'
+                        + '<td>' + escapeHtml(row.run_type || '—') + '</td>'
+                        + '<td class="text-nowrap">' + escapeHtml(row.uploaded_at || '—') + '</td>'
+                        + '</tr>';
+                });
+                $('#puSubmittedPanelBody').html(rows);
+                $('#puSubmittedPanel').removeClass('d-none');
+                setTimeout(function () {
+                    const el = document.getElementById('puSubmittedPanel');
+                    if (el) {
+                        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                }, 100);
+                stripSubmittedParamsFromUrl();
+            },
+            error: function () {
+                showToast('error', 'Network error loading submitted payroll.');
+                stripSubmittedParamsFromUrl();
+            }
+        });
+    }
+
+    /** Persist active file dropdown in PHP session (restored on refresh). */
+    function saveUploadActiveSession(fileId) {
+        $.ajax({
+            url:         '../../index.php?controller=PayrollUpload&action=saveActiveFile',
+            type:        'POST',
+            contentType: 'application/json',
+            data:        JSON.stringify({ file_id: fileId || '' })
+        });
+    }
+
     // ── File selector & display ────────────────────────────────────────────
 
-    function updateFileSelector() {
+    /** @param {string|null|undefined} preferredFileId — from session restore */
+    function updateFileSelector(preferredFileId) {
         const $selector = $('#fileSelector');
         $selector.empty();
 
         if (uploadedFiles.length === 0) {
+            saveUploadActiveSession('');
             hide($('#fileControlsSection'));
             hide($('#payrollHeaderInfo'));
             hide($('#payrollTableContainer'));
@@ -64,7 +175,14 @@ $(document).ready(function () {
         show($('#fileControlsSection'));
         show($('#submitSection'));
 
-        displayFile(0);
+        let startIndex = 0;
+        if (preferredFileId) {
+            const idx = uploadedFiles.findIndex(function (f) { return f.file_id === preferredFileId; });
+            if (idx >= 0) {
+                startIndex = idx;
+            }
+        }
+        displayFile(startIndex);
     }
 
     function displayFile(index) {
@@ -75,6 +193,7 @@ $(document).ready(function () {
 
         currentFileId = file.file_id;
         $('#fileSelector').val(index);
+        saveUploadActiveSession(file.file_id);
 
         // Header tiles
         $('#headerCompanyName').text(h.company_name           || '—');
@@ -132,14 +251,6 @@ $(document).ready(function () {
                     width:          '36px'
                 },
                 { data: 'department', className: 'text-start' },
-                {
-                    data: 'cost_center', className: 'text-start',
-                    render: function (data) {
-                        return data === 'NOT FOUND'
-                            ? '<span class="badge bg-label-danger">NOT FOUND</span>'
-                            : `<span class="badge bg-label-secondary">${data}</span>`;
-                    }
-                },
                 {
                     data: 'manning', className: 'text-center',
                     render: function (data) {
@@ -617,6 +728,8 @@ $(document).ready(function () {
         const total   = filesToUpload.length;
 
         function uploadNext(index) {
+            let pauseComplete = false; // set true when duplicate modal takes over
+
             if (index >= filesToUpload.length) {
                 $btn.prop('disabled', false).html('<i class="bx bx-upload me-1"></i> Upload All');
                 hide($progress);
@@ -626,7 +739,9 @@ $(document).ready(function () {
                 hide($('#uploadQueue'));
                 $('#uploadAllBtn').prop('disabled', true);
                 updateFileSelector();
-                showToast('success', `${completed} file(s) parsed successfully.`);
+                if (completed > 0) {
+                    showToast('success', `${completed} file(s) parsed successfully.`);
+                }
                 return;
             }
 
@@ -657,13 +772,6 @@ $(document).ready(function () {
                 },
                 success: function (response) {
                     if (response.status === 'success') {
-                        // Store only lightweight metadata; data lives in PHP session.
-                        uploadedFiles.push({
-                            file_id:  response.file_id,
-                            filename: response.filename,
-                            header:   response.header,
-                        });
-                        completed++;
                         const pct = Math.round(((index + 1) / total) * 100);
                         $progressBar.css('width', pct + '%');
                         $progressText.text(pct + '%');
@@ -672,6 +780,58 @@ $(document).ready(function () {
                             .addClass('border-success')
                             .find('.remove-queue-file')
                             .replaceWith('<i class="bx bx-check-circle text-success ms-1"></i>');
+
+                        if (response.duplicate && response.duplicate_info) {
+                            // Duplicate detected — pause the chain and ask the user
+                            pauseComplete = true;
+                            const info = response.duplicate_info;
+                            const uploadedOn = info.uploaded_at
+                                ? new Date(info.uploaded_at).toLocaleString('en-PH', { year:'numeric', month:'short', day:'2-digit', hour:'2-digit', minute:'2-digit' })
+                                : '—';
+
+                            showConfirm({
+                                title:        'Duplicate Upload Detected',
+                                message:      'A payroll run matching this file already exists in the database.',
+                                subMessage:   '<div class="border rounded p-2 my-2 bg-light" style="font-size:.8125rem;">'
+                                            + '<strong>' + (info.company || '—') + '</strong><br>'
+                                            + (info.month || '—') + ' &bull; ' + (info.class || '—') + ' &bull; ' + (info.run_type || '—')
+                                            + '<br><span class="text-muted">Previously uploaded: ' + uploadedOn + '</span>'
+                                            + '</div>'
+                                            + 'Do you want to <strong>override</strong> the existing record with this new file?',
+                                confirmText:  'Yes, Override',
+                                confirmClass: 'btn-warning',
+                                onConfirm: function () {
+                                    uploadedFiles.push({
+                                        file_id:  response.file_id,
+                                        filename: response.filename,
+                                        header:   response.header,
+                                        override: true,
+                                    });
+                                    completed++;
+                                    updateFileSelector();
+                                    uploadNext(index + 1);
+                                },
+                                onCancel: function () {
+                                    // Remove from session so it doesn't linger
+                                    $.post('../../index.php?controller=PayrollUpload&action=removeSessionFile',
+                                        { file_id: response.file_id });
+                                    $(`#${fileData.id}`)
+                                        .removeClass('border-success')
+                                        .addClass('border-secondary');
+                                    uploadNext(index + 1);
+                                }
+                            });
+                            return; // complete() fires but pauseComplete=true skips uploadNext
+                        }
+
+                        // Normal (no duplicate) — add directly
+                        uploadedFiles.push({
+                            file_id:  response.file_id,
+                            filename: response.filename,
+                            header:   response.header,
+                            override: false,
+                        });
+                        completed++;
                     } else {
                         setFileItemError(fileData.id, response.message || 'Parse failed.');
                     }
@@ -679,7 +839,9 @@ $(document).ready(function () {
                 error: function () {
                     setFileItemError(fileData.id, 'Server error. Please try again.');
                 },
-                complete: function () { uploadNext(index + 1); }
+                complete: function () {
+                    if (!pauseComplete) uploadNext(index + 1);
+                }
             });
         }
 
@@ -768,8 +930,22 @@ $(document).ready(function () {
             return;
         }
 
-        const $btn    = $(this);
-        const fileIds = uploadedFiles.map(f => f.file_id);
+        const $btn       = $(this);
+        const fileIds    = uploadedFiles.map(f => f.file_id);
+        const overrideIds = uploadedFiles.filter(f => f.override).map(f => f.file_id);
+
+        const overrideNote = overrideIds.length > 0
+            ? ' <span class="badge bg-label-warning ms-1">' + overrideIds.length + ' override(s)</span>'
+            : '';
+
+        showConfirm({
+            title:        'Submit for Processing',
+            message:      'Are you sure you want to submit ' + fileIds.length + ' file(s) for processing?' + overrideNote,
+            subMessage:   'This will save the payroll data and notify the accounting team.'
+                        + (overrideIds.length > 0 ? ' Existing records marked for override will be replaced.' : ''),
+            confirmText:  'Yes, Submit',
+            confirmClass: 'btn-success',
+            onConfirm: function () {
 
         $btn.prop('disabled', true).html('<i class="bx bx-loader-alt bx-spin me-1"></i> Saving…');
 
@@ -777,34 +953,32 @@ $(document).ready(function () {
             url:         '../../index.php?controller=PayrollUpload&action=submitPayroll',
             type:        'POST',
             contentType: 'application/json',
-            data:        JSON.stringify({ file_ids: fileIds }),
+            data:        JSON.stringify({ file_ids: fileIds, override_ids: overrideIds }),
             dataType:    'json',
             success: function (res) {
-                (res.results || []).forEach(function (r) {
-                    if (r.status === 'success') {
-                        let msg = `"${r.filename}" saved — Summary #${r.summary_id}, ${r.saved_rows} dept(s), ${r.adj_saved ?? 0} adjustment(s).`;
-                        const skipped = r.adj_skipped ?? 0;
-                        if (skipped > 0) {
-                            msg += ` ⚠ ${skipped} skipped.`;
+                const results   = res.results || [];
+                const succeeded = results.filter(r => r.status === 'success');
+                const failed    = results.filter(r => r.status !== 'success');
+
+                if (succeeded.length > 0) {
+                    showToast('success', succeeded.length + ' file(s) submitted successfully.');
+                    succeeded.forEach(function (r) {
+                        uploadedFiles = uploadedFiles.filter(f => f.file_id !== r.file_id);
+                        if ((r.adj_skipped ?? 0) > 0) {
                             console.warn('[Payroll Submit] Skipped adjustments for ' + r.filename, {
                                 'Missing employee in tbl_employee_codes': r.adj_skip_emp
                             });
                             showSkipModal(r);
                         }
-                        showToast('success', msg);
-                        uploadedFiles = uploadedFiles.filter(f => f.file_id !== r.file_id);
-                    } else {
-                        showToast('error', `"${r.filename}" failed: ${r.message}`);
-                    }
+                    });
+                }
+
+                failed.forEach(function (r) {
+                    showToast('error', '"' + r.filename + '" could not be saved: ' + (r.message || 'unknown error'));
                 });
 
                 if (res.mail && res.mail.message) {
-                    const mailToastType = res.mail.status === 'success'
-                        ? 'success'
-                        : res.mail.status === 'error'
-                            ? 'error'
-                            : 'info';
-                    showToast(mailToastType, res.mail.message);
+                    showToast('info', res.mail.message);
                 }
 
                 updateFileSelector();
@@ -817,6 +991,9 @@ $(document).ready(function () {
                     .html('<i class="bx bx-check-circle me-1"></i> Submit for Processing');
             }
         });
+
+            } // end onConfirm
+        }); // end showConfirm
     });
 
     // ── Skip-detail modal ─────────────────────────────────────────────────
@@ -880,35 +1057,6 @@ $(document).ready(function () {
         new bootstrap.Modal($m[0]).show();
     }
 
-    // ── Toast ──────────────────────────────────────────────────────────────
-
-    if (typeof showToast !== 'function') {
-        window.showToast = function (type, message) {
-            const bgClass = type === 'success' ? 'bg-success'
-                          : type === 'error'   ? 'bg-danger'
-                          : 'bg-info';
-
-            const $toast = $(`
-                <div class="toast align-items-center text-white ${bgClass} border-0" role="alert">
-                    <div class="d-flex">
-                        <div class="toast-body">${message}</div>
-                        <button type="button" class="btn-close btn-close-white me-2 m-auto"
-                                data-bs-dismiss="toast"></button>
-                    </div>
-                </div>
-            `);
-
-            if ($('#toastContainer').length === 0) {
-                $('body').append(
-                    '<div id="toastContainer" class="toast-container position-fixed top-0 end-0 p-3" style="z-index:9999;"></div>'
-                );
-            }
-            $('#toastContainer').append($toast);
-            new bootstrap.Toast($toast[0], { delay: 3500 }).show();
-            $toast.on('hidden.bs.toast', function () { $(this).remove(); });
-        };
-    }
-
     // ── Modal reset ────────────────────────────────────────────────────────
 
     $('#uploadModal').on('hidden.bs.modal', function () {
@@ -924,6 +1072,8 @@ $(document).ready(function () {
 
     // ── Restore state from PHP session on page load ────────────────────────
 
+    tryLoadSubmittedFromUrl();
+
     $.get(
         '../../index.php?controller=PayrollUpload&action=getSessionFiles',
         function (res) {
@@ -935,7 +1085,7 @@ $(document).ready(function () {
                         header:   f.header,
                     };
                 });
-                updateFileSelector();
+                updateFileSelector(res.active_file_id || null);
             }
         }
     );

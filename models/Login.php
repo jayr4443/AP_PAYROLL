@@ -135,6 +135,7 @@ class Login extends Database
             'fullname'           => $fullname,
             'firstname'          => $employee['firstname'] ?? '',
             'lastname'           => $employee['lastname'] ?? '',
+            'access_id'          => (int)($assignedAccess['access_id'] ?? 0),
             'employee_id'        => (int)($employee['id'] ?? 0),
             'empcomid'           => $employee['empid'] ?? '',
             'deptid'             => (int)($employee['deptid'] ?? 0),

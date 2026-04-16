@@ -16,6 +16,14 @@
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <div class="d-flex align-items-center gap-1">
+                    <label for="auditDateFrom" class="small text-muted mb-0">From</label>
+                    <input type="date" class="form-control form-control-sm" id="auditDateFrom" title="Filter from date" style="width: 142px;">
+                </div>
+                <div class="d-flex align-items-center gap-1">
+                    <label for="auditDateTo" class="small text-muted mb-0">To</label>
+                    <input type="date" class="form-control form-control-sm" id="auditDateTo" title="Filter to date" style="width: 142px;">
+                </div>
+                <div class="d-flex align-items-center gap-1">
                     <label for="auditActionFilter" class="small text-muted mb-0">Action</label>
                     <select class="form-select form-select-sm" id="auditActionFilter" style="min-width: 130px;">
                         <option value="all">All</option>
@@ -48,6 +56,7 @@
                 <thead>
                     <tr>
                         <th style="width: 100px;">When</th>
+                        <th style="min-width: 160px;">User</th>
                         <th style="width: 90px;">Action</th>
                         <th style="width: 140px;">Table</th>
                         <th style="width: 90px;">Record</th>

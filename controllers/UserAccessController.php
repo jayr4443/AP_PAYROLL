@@ -3,16 +3,19 @@ require_once 'core/Response.php';
 require_once 'core/AccessControl.php';
 require_once 'models/UserAccess.php';
 require_once 'models/AuditLogs.php';
+require_once 'models/Notification.php';
 
 class UserAccessController
 {
     private $userAccess;
     private $auditLogs;
+    private Notification $notif;
 
     public function __construct()
     {
         $this->userAccess = new UserAccess();
-        $this->auditLogs = new AuditLogs();
+        $this->auditLogs  = new AuditLogs();
+        $this->notif      = new Notification();
     }
 
     public function getAll($post)
@@ -33,6 +36,15 @@ class UserAccessController
             'recordsTotal' => $result['totalRecords'],
             'recordsFiltered' => $result['filteredRecords'],
             'data' => $result['data'],
+        ]);
+    }
+
+    public function getRoles()
+    {
+        $roles = new UserRole();
+        Response::json([
+            'status' => 'success',
+            'data' => $roles->getActiveRoles(),
         ]);
     }
 
@@ -84,13 +96,34 @@ class UserAccessController
             Response::error('Failed to save access assignment.');
         }
 
-        $label = AccessControl::getAccessLevelLabel($accessLevel);
+        $label       = AccessControl::getAccessLevelLabel($accessLevel);
+        $statusLabel = $accessStatus === 1 ? 'Active' : 'Inactive';
+        $actorEmpId  = (int)($_SESSION['user']['employee_id'] ?? 0);
+
         $this->auditLogs->insert(
             'Update',
             'tbl_user_access',
             null,
-            "Access set for employee #{$employeeId}: {$label} (" . ($accessStatus === 1 ? 'Active' : 'Inactive') . ')'
+            "Access set for employee #{$employeeId}: {$label} ({$statusLabel})"
         );
+
+        $this->notif->notifyPrivilegedActor(
+            $actorEmpId,
+            $_SESSION['user']['access_level'] ?? null,
+            'access_updated',
+            'User Access Saved',
+            "You assigned {$label} ({$statusLabel}) access to employee #{$employeeId}."
+        );
+
+        // Notify the affected employee (if different from actor)
+        if ($employeeId !== $actorEmpId) {
+            $this->notif->create(
+                $employeeId,
+                'access_updated',
+                'Your Access Was Updated',
+                "Your system access has been set to {$label} ({$statusLabel})."
+            );
+        }
 
         Response::success('User access saved successfully.');
     }

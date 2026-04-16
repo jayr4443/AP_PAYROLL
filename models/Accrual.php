@@ -124,7 +124,7 @@ class Accrual extends PayrollReport
                     pd.gross_income,
                     COALESCE(vw.cost_center, '') AS cost_center
                FROM tbl_payroll_details pd
-               LEFT JOIN vw_cost_center_details vw ON vw.cc_id = pd.cc_id
+               LEFT JOIN vw_cost_center vw ON vw.cc_id = pd.cc_id
               WHERE pd.summary_id = :summary_id
               ORDER BY pd.detail_id ASC"
         );

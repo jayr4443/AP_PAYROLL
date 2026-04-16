@@ -31,33 +31,6 @@ $(document).ready(function () {
     }
 
     /* ═══════════════════════════════════════════════════════════════════════
-       TOAST
-    ═══════════════════════════════════════════════════════════════════════ */
-    function showToast(type, message) {
-        const icon = type === 'success' ? 'bx-check-circle text-success'
-                   : type === 'error'   ? 'bx-x-circle text-danger'
-                   : 'bx-info-circle text-primary';
-        const id = 'toast-' + Date.now();
-        const html = `
-          <div id="${id}" class="toast align-items-center border-0 shadow-sm mb-2" role="alert">
-            <div class="d-flex">
-              <div class="toast-body d-flex align-items-center gap-2" style="font-size:.8125rem;">
-                <i class="bx ${icon}" style="font-size:1rem;"></i>
-                <span>${message}</span>
-              </div>
-              <button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast"></button>
-            </div>
-          </div>`;
-        $('#toast-container').append(html);
-        const el = document.getElementById(id);
-        if (el) {
-            const t = new bootstrap.Toast(el, { delay: 4000 });
-            t.show();
-            el.addEventListener('hidden.bs.toast', () => el.remove());
-        }
-    }
-
-    /* ═══════════════════════════════════════════════════════════════════════
        LOAD SUMMARIES
     ═══════════════════════════════════════════════════════════════════════ */
     function loadSummaries() {
@@ -330,7 +303,13 @@ $(document).ready(function () {
     ═══════════════════════════════════════════════════════════════════════ */
     $('#generateBtn').on('click', function () {
         if (selectedIds.length === 0) return;
-        generateReport(selectedIds.slice());
+        const ids = selectedIds.slice();
+        showConfirm({
+            title:       'Generate Accrual Report',
+            message:     'Generate accrual report for ' + ids.length + ' selected record' + (ids.length !== 1 ? 's' : '') + '?',
+            confirmText: 'Yes, Generate',
+            onConfirm:   function () { generateReport(ids); }
+        });
     });
 
     function generateReport(ids) {
@@ -482,8 +461,15 @@ $(document).ready(function () {
             showToast('error', 'No accrual report to export. Please generate first.');
             return;
         }
-        $('#exportForm').submit();
-        showToast('success', 'Download started.');
+        showConfirm({
+            title:       'Export Accrual Report',
+            message:     'Download the Excel file for the generated accrual report?',
+            confirmText: 'Yes, Download',
+            onConfirm:   function () {
+                $('#exportForm').submit();
+                showToast('success', 'Download started.');
+            }
+        });
     });
 
     /* ═══════════════════════════════════════════════════════════════════════

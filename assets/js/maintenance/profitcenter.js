@@ -55,11 +55,11 @@ $(document).ready(function () {
                     searchable: false,
                     className: 'text-center',
                     render: function (data, type, row) {
-                        rowCache.set(String(row.center_id), row);
+                        if (type !== 'display') return '';
                         return `<button type="button"
                                     class="btn btn-sm btn-icon btn-outline-primary edit-center-btn"
                                     title="Edit"
-                                    data-id="${escHtml(String(row.center_id))}">
+                                    data-row="${escHtml(JSON.stringify(row))}">
                                     <i class="bx bx-edit-alt"></i>
                                 </button>`;
                     }
@@ -527,56 +527,47 @@ $(document).ready(function () {
             return;
         }
 
-        const $btn = $('#btnSaveGrid');
-        $btn.prop('disabled', true)
-            .html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
+        const $addModal = $('#profitCenterModal');
+        $addModal.removeClass('fade');
+        $addModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save Profit Centers',
+                message:     'Are you sure you want to save ' + payload.length + ' row' + (payload.length !== 1 ? 's' : '') + '?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    const $btn = $('#btnSaveGrid');
+                    $btn.prop('disabled', true)
+                        .html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
 
-        $.ajax({
-            url: '../../index.php?controller=ProfitCenter&action=bulkInsert',
-            type: 'POST',
-            data: { rows: JSON.stringify(payload) },
-            dataType: 'json'
-        }).done(function (resp) {
-            if (!resp || resp.status !== 'success' || !resp.data) {
-                const msg = (resp && resp.message) ? resp.message : 'Bulk save failed.';
-                showToast('error', msg);
-                return;
-            }
-
-            const saved = Number(resp.data.saved || 0);
-            const failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
-
-            if (saved > 0) {
-                loadCenterDataTable();
-            }
-
-            if (failures.length === 0) {
-                $('#profitCenterModal').modal('hide');
-                showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
-                return;
-            }
-
-            clearGrid();
-            failures.forEach(function (row) {
-                addGridRow(row.center_code || '', row.center_description || '');
+                    $.ajax({
+                        url: '../../index.php?controller=ProfitCenter&action=bulkInsert',
+                        type: 'POST',
+                        data: { rows: JSON.stringify(payload) },
+                        dataType: 'json'
+                    }).done(function (resp) {
+                        if (!resp || resp.status !== 'success' || !resp.data) {
+                            showToast('error', (resp && resp.message) ? resp.message : 'Bulk save failed.');
+                            return;
+                        }
+                        const saved    = Number(resp.data.saved || 0);
+                        const failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
+                        if (saved > 0) { loadCenterDataTable(); }
+                        if (failures.length === 0) {
+                            showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
+                        } else {
+                            showToast('error', 'Saved ' + saved + ', ' + failures.length + ' failed: ' + (failures[0].message || 'duplicate or invalid.'));
+                        }
+                    }).fail(function (xhr) {
+                        showToast('error', (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Bulk save request failed.');
+                    }).always(function () {
+                        $btn.prop('disabled', false)
+                            .html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
+                    });
+                }
             });
-            renumberGrid();
-            updateGridCount();
-
-            const firstError = failures[0].message || 'One or more rows failed.';
-            showGridError('Saved ' + saved + ' row' + (saved !== 1 ? 's' : '') +
-                '. ' + failures.length + ' failed. ' + firstError);
-            showToast('error', failures.length + ' row' + (failures.length !== 1 ? 's' : '') + ' failed. Please review and save again.');
-            focusCell(0, 0);
-        }).fail(function (xhr) {
-            const msg = (xhr && xhr.responseJSON && xhr.responseJSON.message)
-                ? xhr.responseJSON.message
-                : 'Bulk save request failed. Please try again.';
-            showToast('error', msg);
-        }).always(function () {
-            $btn.prop('disabled', false)
-                .html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
         });
+        $addModal.modal('hide');
     }
 
     /* ════════════════════════════════
@@ -585,47 +576,38 @@ $(document).ready(function () {
     let editModalInstance = null;
 
     $(document).on('click', '.edit-center-btn', function () {
-        const id = String($(this).data('id'));
-        const centerData = rowCache.get(id);
+        const tr = $(this).closest('tr');
+        const centerData = profitTable.row(tr).data();
+        if (!centerData) { showToast('error', 'Unable to load selected row.'); return; }
 
-        if (!centerData) {
-            showToast('error', 'Unable to load selected row.');
-            return;
-        }
+        $('#editForm')[0].reset();
+
+        const modalEl = document.getElementById('editModal');
+        const $editModal = $(modalEl);
+        if (editModalInstance) { editModalInstance.dispose(); editModalInstance = null; }
+        modalEl.removeAttribute('aria-hidden');
+        modalEl.removeAttribute('inert');
 
         $('#editId').val(centerData.center_id);
         $('#editCode').val(centerData.center_code);
         $('#editName').val(centerData.center_description);
 
-        // Display status in the select/input as ACTIVE/INACTIVE
-        let status = String(centerData.center_status ?? '').toUpperCase().trim();
-        if (status === '1') status = 'ACTIVE';
-        if (status === '0') status = 'INACTIVE';
-        $('#editStatus').val(status);
+        $('#editStatus').val(String(centerData.center_status ?? ''));
 
-        const modalEl = document.getElementById('editModal');
-
-        if (editModalInstance) {
-            editModalInstance.dispose();
-            editModalInstance = null;
-        }
-
-        modalEl.removeAttribute('aria-hidden');
-        modalEl.removeAttribute('inert');
+        $editModal.off('shown.bs.modal.syncSelect').one('shown.bs.modal.syncSelect', function () {
+            if (typeof window.syncSelectValue === 'function') {
+                window.syncSelectValue($('#editStatus'), centerData.center_status);
+            }
+        });
 
         editModalInstance = new bootstrap.Modal(modalEl, { backdrop: true, keyboard: true });
         editModalInstance.show();
     });
 
     $('#editModal').on('hidden.bs.modal', function () {
-        $('#editForm')[0].reset();
         this.removeAttribute('aria-hidden');
         this.removeAttribute('inert');
-
-        if (editModalInstance) {
-            editModalInstance.dispose();
-            editModalInstance = null;
-        }
+        if (editModalInstance) { editModalInstance.dispose(); editModalInstance = null; }
     });
 
     $('#editForm').on('submit', function (e) {
@@ -634,12 +616,9 @@ $(document).ready(function () {
         const id = $('#editId').val().trim();
         const centerCode = $('#editCode').val().trim();
         const centerName = $('#editName').val().trim();
-        let centerStatus = $('#editStatus').val().trim().toUpperCase();
+        const centerStatus = $('#editStatus').val().trim();
 
-        if (centerStatus === 'ACTIVE') centerStatus = '1';
-        if (centerStatus === 'INACTIVE') centerStatus = '0';
-
-        if (!id || !centerCode || !centerName || !centerStatus) {
+        if (!id || !centerCode || !centerName || centerStatus === '') {
             showToast('error', 'All fields are required.');
             return;
         }
@@ -651,33 +630,45 @@ $(document).ready(function () {
             center_status: centerStatus
         };
 
-        const $btn = $('#btnEditSave');
-        $btn.prop('disabled', true)
-            .html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
+        const $editModal = $('#editModal');
+        $editModal.removeClass('fade');
+        $editModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save Profit Center',
+                message:     'Are you sure you want to save the changes to this profit center?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    const $btn = $('#btnEditSave');
+                    $btn.prop('disabled', true)
+                        .html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
 
-        $.ajax({
-            url: '../../index.php?controller=ProfitCenter&action=update',
-            type: 'POST',
-            data: formData,
-            dataType: 'json',
-            success: function (response) {
-                if (response.status === 'success') {
-                    loadCenterDataTable();
-                    if (editModalInstance) editModalInstance.hide();
-                    showToast('success', response.message);
-                } else {
-                    showToast('error', response.message);
+                    $.ajax({
+                        url: '../../index.php?controller=ProfitCenter&action=update',
+                        type: 'POST',
+                        data: formData,
+                        dataType: 'json',
+                        success: function (response) {
+                            if (response.status === 'success') {
+                                loadCenterDataTable();
+                                showToast('success', response.message);
+                            } else {
+                                showToast('error', response.message);
+                            }
+                        },
+                        error: function (xhr) {
+                            console.error('[editForm] AJAX Error:', xhr.responseText);
+                            showToast('error', 'An error occurred. Please check the console.');
+                        },
+                        complete: function () {
+                            $btn.prop('disabled', false)
+                                .html('<i class="bx bx-save me-1"></i>Update');
+                        }
+                    });
                 }
-            },
-            error: function (xhr) {
-                console.error('[editForm] AJAX Error:', xhr.responseText);
-                showToast('error', 'An error occurred. Please check the console.');
-            },
-            complete: function () {
-                $btn.prop('disabled', false)
-                    .html('<i class="bx bx-save me-1"></i>Update');
-            }
+            });
         });
+        if (editModalInstance) { editModalInstance.hide(); } else { $editModal.modal('hide'); }
     });
 
     /* ════════════════════════════════

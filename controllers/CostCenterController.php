@@ -2,17 +2,22 @@
 require_once 'core/Response.php';
 require_once 'models/CostCenter.php';
 require_once 'models/AuditLogs.php';
+require_once 'models/Notification.php';
 
 class CostCenterController
 {
     private $costCenter;
     private $auditLogs;
+    private Notification $notif;
 
     public function __construct()
     {
         $this->costCenter = new CostCenter();
         $this->auditLogs  = new AuditLogs();
+        $this->notif      = new Notification();
     }
+
+    private function actorEmpId(): int { return (int)($_SESSION['user']['employee_id'] ?? 0); }
 
     /* ════════════════════════════════════════════════════════════
        COST CENTER
@@ -65,6 +70,10 @@ class CostCenterController
             "Added cost center {$data['cost_center']}"
         );
 
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_added', 'Cost Center Added',
+            "You added cost center {$data['cost_center']}.");
+
         Response::success('Cost center added successfully.');
     }
 
@@ -96,6 +105,10 @@ class CostCenterController
             'Update', 'tbl_cost_center', $data['cc_id'],
             "Updated cost center {$data['cost_center']}"
         );
+
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_updated', 'Cost Center Updated',
+            "You updated cost center {$data['cost_center']}.");
 
         Response::success('Cost center updated successfully.');
     }
@@ -179,6 +192,9 @@ class CostCenterController
             if (!$ok) Response::error('Failed to update store.');
 
             $this->auditLogs->insert('Update', 'tbl_store', $storeId, "Updated store {$names}");
+            $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+                'record_updated', 'Store Updated',
+                "You updated store \"{$names}\".");
             Response::success('Store updated successfully.');
         } else {
             // Multi insert — one name per line
@@ -200,6 +216,12 @@ class CostCenterController
                 $this->auditLogs->insert(
                     'Add', 'tbl_store', null,
                     "Added {$result['saved']} store(s)"
+                );
+                $ns = (int)$result['saved'];
+                $this->notif->notifyPrivilegedActor(
+                    $this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+                    'record_added', 'Store Added',
+                    'You added ' . $ns . ' store' . ($ns === 1 ? '' : 's') . '.'
                 );
             }
 
@@ -371,6 +393,14 @@ class CostCenterController
                     'Add', 'tbl_cost_center', null,
                     "Added {$result['inserted']} cost center record(s)"
                 );
+                $n = (int)$result['inserted'];
+                if ($n > 0) {
+                    $this->notif->notifyPrivilegedActor(
+                        $this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+                        'record_added', 'Cost Center Added',
+                        'You added ' . $n . ' cost center record' . ($n === 1 ? '' : 's') . '.'
+                    );
+                }
                 Response::json([
                     'status'  => 'success',
                     'message' => "Successfully imported {$result['inserted']} cost center record(s).",
@@ -469,15 +499,13 @@ class CostCenterController
             $type    = 0;
         }
 
-        $ccStatus = strtoupper(trim($post['center_status'] ?? 'ACTIVE'));
-
         return [
             'cost_center'     => strtoupper(trim($post['cost_center'] ?? '')),
             'department_id'   => $departmentId,
             'store_id'        => $storeId,
             'type'            => $type,
             'company_code_id' => (int)($post['company_code_id'] ?? 0),
-            'cc_status'       => $ccStatus === 'INACTIVE' ? 0 : 1,
+            'cc_status'       => $this->normalizeStatus($post['center_status'] ?? '1'),
         ];
     }
 
@@ -489,9 +517,17 @@ class CostCenterController
         return 'all';
     }
 
+    /** Accepts 0/1, ACTIVE/INACTIVE, active/inactive (forms send "0"/"1"). */
     private function normalizeStatus($value): int
     {
-        return strtoupper(trim((string)$value)) === 'INACTIVE' ? 0 : 1;
+        $raw = strtolower(trim((string)$value));
+        if (in_array($raw, ['0', 'inactive'], true)) {
+            return 0;
+        }
+        if (in_array($raw, ['1', 'active'], true)) {
+            return 1;
+        }
+        return 1;
     }
 }
 ?>

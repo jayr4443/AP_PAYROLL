@@ -204,6 +204,35 @@ class CompanyCode extends Database
         }
     }
 
+    /**
+     * Returns active-usage counts across dependent tables.
+     * Call before deactivating a company code to warn the user.
+     *
+     * @return array|false  ['counters' => int, 'cost_centers' => int] or false on DB error
+     */
+    public function getActiveUsage(int $codeId)
+    {
+        try {
+            $conn = $this->connect();
+
+            $stmtC = $conn->prepare("SELECT COUNT(*) FROM tbl_counter WHERE company_code_id = :id AND counter_status = 1");
+            $stmtC->execute([':id' => $codeId]);
+            $counterCount = (int)$stmtC->fetchColumn();
+
+            $stmtCC = $conn->prepare("SELECT COUNT(*) FROM tbl_cost_center WHERE company_code_id = :id AND cc_status = 1");
+            $stmtCC->execute([':id' => $codeId]);
+            $costCenterCount = (int)$stmtCC->fetchColumn();
+
+            return [
+                'counters'     => $counterCount,
+                'cost_centers' => $costCenterCount,
+            ];
+        } catch (PDOException $e) {
+            error_log('[CompanyCode::getActiveUsage] ' . $e->getMessage());
+            return false;
+        }
+    }
+
     public function isDuplicate($companyCode, $companyName, $excludeId = null)
     {
         try {

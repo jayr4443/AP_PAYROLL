@@ -1,4 +1,4 @@
-﻿<?php include_once __DIR__ . '/../layout/header.php'; ?>
+<?php include_once __DIR__ . '/../layout/header.php'; ?>
 
 <div class="nav-align-top">
                     <ul class="nav nav-tabs" role="tablist">
@@ -263,8 +263,8 @@
                             <div class="input-group">
                                 <span class="input-group-text"><i class="bx bx-toggle-left"></i></span>
                                 <select class="form-select" id="editCcStatus" name="center_status">
-                                    <option value="ACTIVE">Active</option>
-                                    <option value="INACTIVE">Inactive</option>
+                                    <option value="1">Active</option>
+                                    <option value="0">Inactive</option>
                                 </select>
                             </div>
                         </div>
@@ -402,8 +402,8 @@
                         <div class="input-group">
                             <span class="input-group-text"><i class="bx bx-toggle-left"></i></span>
                             <select class="form-select" id="editStoreStatus" name="store_status">
-                                <option value="ACTIVE">Active</option>
-                                <option value="INACTIVE">Inactive</option>
+                                <option value="1">Active</option>
+                                <option value="0">Inactive</option>
                             </select>
                         </div>
                     </div>

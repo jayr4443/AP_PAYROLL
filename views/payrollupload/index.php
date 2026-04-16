@@ -2,25 +2,6 @@
 
 <style>
   /* ── Sneat-native overrides only ───────────────────────── */
-  .pu-step-bar { display: flex; border-radius: .375rem; overflow: hidden; border: 1px solid rgba(67,89,113,.08); background: #fff; margin-bottom: 1.5rem; }
-  .pu-step { flex: 1; display: flex; align-items: center; gap: .75rem; padding: .875rem 1.25rem; position: relative; transition: background .15s; }
-  .pu-step:not(:last-child)::after { content: ''; position: absolute; right: 0; top: 15%; height: 70%; width: 1px; background: rgba(67,89,113,.08); }
-  .pu-step.active { background: rgba(105,108,255,.06); }
-  .pu-step.done  { background: rgba(40,199,111,.04); }
-  .pu-step-num {
-    width: 2rem; height: 2rem; border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    font-size: .75rem; font-weight: 600; flex-shrink: 0;
-    background: rgba(67,89,113,.08); color: #697a8d;
-    transition: background .15s, color .15s;
-  }
-  .pu-step.active .pu-step-num { background: #696cff; color: #fff; }
-  .pu-step.done  .pu-step-num { background: #28c76f; color: #fff; }
-  .pu-step-title { font-size: .75rem; font-weight: 600; color: #566a7f; line-height: 1; }
-  .pu-step.active .pu-step-title { color: #696cff; }
-  .pu-step.done  .pu-step-title { color: #28c76f; }
-  .pu-step-desc  { font-size: .6875rem; color: #a1acb8; margin-top: .125rem; line-height: 1; }
-
   .pu-info-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -190,29 +171,29 @@
 
       <div class="card-body">
 
-        <!-- Step Tracker -->
-        <div class="pu-step-bar" id="stepTracker">
-          <div class="pu-step active" id="step1">
-            <div class="pu-step-num" id="stepNum1">
-              <i class="bx bx-upload" style="font-size:.875rem;"></i>
-            </div>
-            <div>
-              <div class="pu-step-title">Upload</div>
-              <div class="pu-step-desc">Select Excel files</div>
-            </div>
-          </div>
-          <div class="pu-step" id="step2">
-            <div class="pu-step-num" id="stepNum2">2</div>
-            <div>
-              <div class="pu-step-title">Review</div>
-              <div class="pu-step-desc">Verify parsed data</div>
-            </div>
-          </div>
-          <div class="pu-step" id="step3">
-            <div class="pu-step-num" id="stepNum3">3</div>
-            <div>
-              <div class="pu-step-title">Submit</div>
-              <div class="pu-step-desc">Send for processing</div>
+        <!-- Shown when opening from notification (?summary_ids=) — saved runs in the system -->
+        <div id="puSubmittedPanel" class="alert alert-success border-0 mb-4 d-none" role="alert"
+             style="background:rgba(40,199,111,.08);border:1px solid rgba(40,199,111,.25)!important;">
+          <div class="d-flex align-items-start gap-2">
+            <i class="bx bx-check-circle fs-4 text-success flex-shrink-0 mt-1"></i>
+            <div class="flex-grow-1 overflow-hidden">
+              <h6 class="alert-heading mb-2 fw-bold" style="font-size:.9375rem;color:#2e7d4a;">Submitted payroll in the system</h6>
+              <p class="mb-2 text-muted" style="font-size:.8125rem;">These runs were saved from your recent submission. Upload new files below when ready.</p>
+              <div class="table-responsive rounded border bg-white" style="max-height:280px;overflow-y:auto;">
+                <table class="table table-sm table-hover mb-0" style="font-size:.8125rem;">
+                  <thead class="table-light" style="position:sticky;top:0;z-index:1;">
+                    <tr>
+                      <th class="text-start">Source file</th>
+                      <th class="text-start">Company</th>
+                      <th class="text-start">Month / period</th>
+                      <th class="text-start">Classification</th>
+                      <th class="text-start">Run type</th>
+                      <th class="text-start">Saved at</th>
+                    </tr>
+                  </thead>
+                  <tbody id="puSubmittedPanelBody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -298,7 +279,6 @@
                     <tr>
                       <th style="width:36px;"></th>
                       <th>Department</th>
-                      <th>Cost Center</th>
                       <th class="text-center">Manning</th>
                       <th class="text-end">Gross Income</th>
                       <th class="text-end">Total Deductions</th>

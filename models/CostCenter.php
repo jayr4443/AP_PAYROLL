@@ -32,12 +32,12 @@ class CostCenter extends Database
                 $params[':search'] = "%{$search}%";
             }
 
-            $baseQuery = "FROM vw_cost_center_details";
+            $baseQuery = "FROM vw_cost_center";
             if (!empty($whereParts)) {
                 $baseQuery .= ' WHERE ' . implode(' AND ', $whereParts);
             }
 
-            $totalStmt = $conn->query("SELECT COUNT(*) FROM vw_cost_center_details");
+            $totalStmt = $conn->query("SELECT COUNT(*) FROM vw_cost_center");
             $total     = $totalStmt->fetchColumn();
 
             $stmt = $conn->prepare("SELECT COUNT(*) {$baseQuery}");

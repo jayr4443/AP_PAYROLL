@@ -2,16 +2,24 @@
 require_once 'core/Response.php';
 require_once 'models/CompanyCode.php';
 require_once 'models/AuditLogs.php';
+require_once 'models/Notification.php';
 
 class CompanyCodeController
 {
     private $companyCode;
     private $auditLogs;
+    private Notification $notif;
 
     public function __construct()
     {
         $this->companyCode = new CompanyCode();
-        $this->auditLogs = new AuditLogs();
+        $this->auditLogs   = new AuditLogs();
+        $this->notif       = new Notification();
+    }
+
+    private function actorEmpId(): int
+    {
+        return (int)($_SESSION['user']['employee_id'] ?? 0);
     }
 
     public function getAll($post)
@@ -87,6 +95,14 @@ class CompanyCodeController
             "Added company code {$data['company_code']} - {$data['company_name']}"
         );
 
+        $this->notif->notifyPrivilegedActor(
+            $this->actorEmpId(),
+            $_SESSION['user']['access_level'] ?? null,
+            'record_added',
+            'Company Code Added',
+            "You added company code {$data['company_code']} — {$data['company_name']}."
+        );
+
         Response::success("Company code added successfully.");
     }
 
@@ -113,6 +129,14 @@ class CompanyCodeController
                 "tbl_company_code",
                 null,
                 "Added {$result['saved']} company code row(s)"
+            );
+            $n = (int)$result['saved'];
+            $this->notif->notifyPrivilegedActor(
+                $this->actorEmpId(),
+                $_SESSION['user']['access_level'] ?? null,
+                'record_added',
+                'Company Code Added',
+                'You added ' . $n . ' company code' . ($n === 1 ? '' : 's') . '.'
             );
         }
 
@@ -148,6 +172,26 @@ class CompanyCodeController
             Response::error("Company code already exists.");
         }
 
+        // Warn if the user is trying to deactivate a code that still has active dependents
+        if ($data['code_status'] === 0) {
+            $usage = $this->companyCode->getActiveUsage($data['code_id']);
+            if ($usage !== false) {
+                $parts = [];
+                if ($usage['counters'] > 0) {
+                    $parts[] = $usage['counters'] . ' active counter' . ($usage['counters'] !== 1 ? 's' : '');
+                }
+                if ($usage['cost_centers'] > 0) {
+                    $parts[] = $usage['cost_centers'] . ' active cost center' . ($usage['cost_centers'] !== 1 ? 's' : '');
+                }
+                if (!empty($parts)) {
+                    Response::error(
+                        'Cannot deactivate: this company code is still used by ' .
+                        implode(' and ', $parts) . '. Please deactivate those records first.'
+                    );
+                }
+            }
+        }
+
         $result = $this->companyCode->update($data);
 
         if (!$result) {
@@ -159,6 +203,14 @@ class CompanyCodeController
             "tbl_company_code",
             $data['code_id'],
             "Updated company code {$data['company_code']} - {$data['company_name']}"
+        );
+
+        $this->notif->notifyPrivilegedActor(
+            $this->actorEmpId(),
+            $_SESSION['user']['access_level'] ?? null,
+            'record_updated',
+            'Company Code Updated',
+            "You updated company code {$data['company_code']} — {$data['company_name']}."
         );
 
         Response::success("Company code updated successfully.");

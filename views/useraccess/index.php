@@ -60,7 +60,7 @@
                         </span>
                     </span>
                     <div>
-                        <h5 class="modal-title mb-0">Add Company Code</h5>
+                        <h5 class="modal-title mb-0" id="userAccessModalTitle">Assign User Access</h5>
                     </div>
                 </div>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -92,10 +92,6 @@
                             <label for="uaAccessLevel" class="form-label fw-semibold">Access Level</label>
                             <select class="form-select" id="uaAccessLevel" name="access_level">
                                 <option value="">-- Select Access Level --</option>
-                                <option value="2">Payroll</option>
-                                <option value="3">Accounting</option>
-                                <option value="1">Admin</option>
-                                <option value="0">Super Admin</option>
                             </select>
                         </div>
                         <div class="col-md-6">

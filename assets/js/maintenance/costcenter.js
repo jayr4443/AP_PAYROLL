@@ -62,10 +62,11 @@ $(document).ready(function () {
                 {
                     data: null, orderable: false, searchable: false, className: 'text-center',
                     render: function (data, type, row) {
+                        if (type !== 'display') return '';
                         return `<button type="button"
                                     class="btn btn-sm btn-icon btn-outline-primary edit-costcenter-btn"
                                     title="Edit"
-                                    data-row='${JSON.stringify(row)}'>
+                                    data-row="${escHtml(JSON.stringify(row))}">
                                     <i class="bx bx-edit-alt"></i>
                                 </button>`;
                     }
@@ -133,10 +134,11 @@ $(document).ready(function () {
                 {
                     data: null, orderable: false, searchable: false, className: 'text-center',
                     render: function (data, type, row) {
+                        if (type !== 'display') return '';
                         return `<button type="button"
                                     class="btn btn-sm btn-icon btn-outline-primary edit-store-btn"
                                     title="Edit"
-                                    data-row='${JSON.stringify(row)}'>
+                                    data-row="${escHtml(JSON.stringify(row))}">
                                     <i class="bx bx-edit-alt"></i>
                                 </button>`;
                     }
@@ -616,29 +618,40 @@ $(document).ready(function () {
         if (hasError) { showGridError('Some rows are missing required fields (highlighted in red).'); return; }
         if (!payload.length) { showGridError('Please enter at least one row before saving.'); return; }
 
-        const $btn = $('#btnSaveGrid');
-        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
+        const $addModal = $('#addCostCenterModal');
+        $addModal.removeClass('fade');
+        $addModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save Cost Centers',
+                message:     'Are you sure you want to save ' + payload.length + ' row' + (payload.length !== 1 ? 's' : '') + '?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    const $btn = $('#btnSaveGrid');
+                    $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
 
-        $.ajax({
-            url:         '../../index.php?controller=CostCenter&action=bulkInsert',
-            type:        'POST',
-            contentType: 'application/json',
-            data:        JSON.stringify({ items: payload }),
-            dataType:    'json'
-        }).done(function (resp) {
-            if (resp && resp.status === 'success') {
-                bootstrap.Modal.getInstance(document.getElementById('addCostCenterModal'))?.hide();
-                loadCostCenterTable();
-                showToast('success', resp.message);
-            } else {
-                showGridError((resp && resp.message) ? resp.message : 'Save failed.');
-            }
-        }).fail(function (xhr) {
-            const msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Request failed.';
-            showGridError(msg);
-        }).always(function () {
-            $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
+                    $.ajax({
+                        url:         '../../index.php?controller=CostCenter&action=bulkInsert',
+                        type:        'POST',
+                        contentType: 'application/json',
+                        data:        JSON.stringify({ items: payload }),
+                        dataType:    'json'
+                    }).done(function (resp) {
+                        if (resp && resp.status === 'success') {
+                            loadCostCenterTable();
+                            showToast('success', resp.message);
+                        } else {
+                            showToast('error', (resp && resp.message) ? resp.message : 'Save failed.');
+                        }
+                    }).fail(function (xhr) {
+                        showToast('error', (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Request failed.');
+                    }).always(function () {
+                        $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
+                    });
+                }
+            });
         });
+        $addModal.modal('hide');
     }
 
     /* ════════════════════════════════
@@ -646,11 +659,19 @@ $(document).ready(function () {
     ════════════════════════════════ */
 
     $(document).on('click', '.edit-costcenter-btn', function () {
-        const row = $(this).data('row');
+        const row = JSON.parse($(this).attr('data-row') || 'null');
+        if (!row) { showToast('error', 'Unable to load selected row.'); return; }
+
+        $('#editCostCenterForm')[0].reset();
+
+        const modalEl = document.getElementById('editCostCenterModal');
+        if (editCcModalInstance) { editCcModalInstance.dispose(); editCcModalInstance = null; }
+        modalEl.removeAttribute('aria-hidden');
+        modalEl.removeAttribute('inert');
 
         $('#editCcId').val(row.cc_id);
         $('#editCcCode').val(row.cost_center);
-        $('#editCcStatus').val(String(row.cc_status) === '1' ? 'ACTIVE' : 'INACTIVE');
+        $('#editCcStatus').val(String(row.cc_status));
 
         let currentDeptStore = '';
         if (row.type == 1 && row.department_id) currentDeptStore = 'dept_'  + row.department_id;
@@ -660,11 +681,6 @@ $(document).ready(function () {
             populateEditDeptStore(currentDeptStore);
             populateEditCompanyCode(row.company_code_id);
         });
-
-        const modalEl = document.getElementById('editCostCenterModal');
-        if (editCcModalInstance) { editCcModalInstance.dispose(); editCcModalInstance = null; }
-        modalEl.removeAttribute('aria-hidden');
-        modalEl.removeAttribute('inert');
         editCcModalInstance = new bootstrap.Modal(modalEl, { backdrop: true, keyboard: true });
         editCcModalInstance.show();
     });
@@ -697,7 +713,6 @@ $(document).ready(function () {
     }
 
     $('#editCostCenterModal').on('hidden.bs.modal', function () {
-        $('#editCostCenterForm')[0].reset();
         this.removeAttribute('aria-hidden');
         this.removeAttribute('inert');
         if (editCcModalInstance) { editCcModalInstance.dispose(); editCcModalInstance = null; }
@@ -706,31 +721,44 @@ $(document).ready(function () {
     $('#editCostCenterForm').on('submit', function (e) {
         e.preventDefault();
 
-        const $btn = $('#btnEditCcSave');
-        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
+        const serializedCc = $('#editCostCenterForm').serialize();
+        const $ccModal = $('#editCostCenterModal');
+        $ccModal.removeClass('fade');
+        $ccModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save Cost Center',
+                message:     'Are you sure you want to save the changes to this cost center?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    const $btn = $('#btnEditCcSave');
+                    $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
 
-        $.ajax({
-            url:      '../../index.php?controller=CostCenter&action=update_costcenter',
-            type:     'POST',
-            data:     $(this).serialize(),
-            dataType: 'json',
-            success: function (resp) {
-                if (resp.status === 'success') {
-                    loadCostCenterTable();
-                    if (editCcModalInstance) editCcModalInstance.hide();
-                    showToast('success', resp.message);
-                } else {
-                    showToast('error', resp.message);
+                    $.ajax({
+                        url:      '../../index.php?controller=CostCenter&action=update_costcenter',
+                        type:     'POST',
+                        data:     serializedCc,
+                        dataType: 'json',
+                        success: function (resp) {
+                            if (resp.status === 'success') {
+                                loadCostCenterTable();
+                                showToast('success', resp.message);
+                            } else {
+                                showToast('error', resp.message);
+                            }
+                        },
+                        error: function (xhr) {
+                            console.error('[editCostCenterForm]', xhr.responseText);
+                            showToast('error', 'An error occurred. Please try again.');
+                        },
+                        complete: function () {
+                            $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
+                        }
+                    });
                 }
-            },
-            error: function (xhr) {
-                console.error('[editCostCenterForm]', xhr.responseText);
-                showToast('error', 'An error occurred. Please try again.');
-            },
-            complete: function () {
-                $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
-            }
+            });
         });
+        if (editCcModalInstance) { editCcModalInstance.hide(); } else { $ccModal.modal('hide'); }
     });
 
     /* ════════════════════════════════
@@ -1042,47 +1070,45 @@ $(document).ready(function () {
         if (hasError) { showStoreGridError('Some rows are duplicated (highlighted in red).'); return; }
         if (!names.length) { showStoreGridError('Please enter at least one store name before saving.'); return; }
 
-        const $btn = $('#storeBtnSaveGrid');
-        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
+        const $storeAddModal = $('#storeAddModal');
+        $storeAddModal.removeClass('fade');
+        $storeAddModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save Stores',
+                message:     'Are you sure you want to save ' + names.length + ' store' + (names.length !== 1 ? 's' : '') + '?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    const $btn = $('#storeBtnSaveGrid');
+                    $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
 
-        $.ajax({
-            url:      '../../index.php?controller=CostCenter&action=insert_store',
-            type:     'POST',
-            data:     { store_name: names.join('\n') },
-            dataType: 'json'
-        }).done(function (resp) {
-            if (!resp || resp.status !== 'success') {
-                showStoreGridError((resp && resp.message) ? resp.message : 'Save failed.');
-                return;
-            }
-            const saved    = Number((resp.data && resp.data.saved) || 0);
-            const failed   = Array.isArray(resp.data && resp.data.failed) ? resp.data.failed : [];
-
-            if (saved > 0) loadStoreTable();
-
-            if (failed.length === 0) {
-                bootstrap.Modal.getInstance(document.getElementById('storeAddModal'))?.hide();
-                showToast('success', saved + ' store' + (saved !== 1 ? 's' : '') + ' saved successfully.');
-                return;
-            }
-
-            // Re-populate grid with failed names
-            clearStoreGrid();
-            failed.forEach(function (entry) {
-                const name = String(entry).split(':')[0].trim();
-                addStoreGridRow(name);
+                    $.ajax({
+                        url:      '../../index.php?controller=CostCenter&action=insert_store',
+                        type:     'POST',
+                        data:     { store_name: names.join('\n') },
+                        dataType: 'json'
+                    }).done(function (resp) {
+                        if (!resp || resp.status !== 'success') {
+                            showToast('error', (resp && resp.message) ? resp.message : 'Save failed.');
+                            return;
+                        }
+                        const saved  = Number((resp.data && resp.data.saved) || 0);
+                        const failed = Array.isArray(resp.data && resp.data.failed) ? resp.data.failed : [];
+                        if (saved > 0) { loadStoreTable(); }
+                        if (failed.length === 0) {
+                            showToast('success', saved + ' store' + (saved !== 1 ? 's' : '') + ' saved successfully.');
+                        } else {
+                            showToast('error', 'Saved ' + saved + ', ' + failed.length + ' failed. Please re-add the failed stores.');
+                        }
+                    }).fail(function (xhr) {
+                        showToast('error', (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Request failed.');
+                    }).always(function () {
+                        $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i><span id="storeSaveGridText">Save</span>');
+                    });
+                }
             });
-            renumberStoreGrid();
-            updateStoreGridCount();
-            showStoreGridError('Saved ' + saved + '. ' + failed.length + ' failed — please review highlighted rows.');
-            showToast('error', failed.length + ' store(s) failed. Please review and save again.');
-            focusStoreCell(0);
-        }).fail(function (xhr) {
-            const msg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Request failed.';
-            showStoreGridError(msg);
-        }).always(function () {
-            $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i><span id="storeSaveGridText">Save</span>');
         });
+        $storeAddModal.modal('hide');
     }
 
     /* ════════════════════════════════
@@ -1092,21 +1118,25 @@ $(document).ready(function () {
     let storeEditModalInstance = null;
 
     $(document).on('click', '.edit-store-btn', function () {
-        const row = $(this).data('row');
-        $('#editStoreId').val(row.store_id);
-        $('#editStoreName').val(row.store_name);
-        $('#editStoreStatus').val(String(row.store_status) === '1' ? 'ACTIVE' : 'INACTIVE');
+        const row = JSON.parse($(this).attr('data-row') || 'null');
+        if (!row) { showToast('error', 'Unable to load selected row.'); return; }
+
+        $('#storeEditForm')[0].reset();
 
         const modalEl = document.getElementById('storeEditModal');
         if (storeEditModalInstance) { storeEditModalInstance.dispose(); storeEditModalInstance = null; }
         modalEl.removeAttribute('aria-hidden');
         modalEl.removeAttribute('inert');
+
+        $('#editStoreId').val(row.store_id);
+        $('#editStoreName').val(row.store_name);
+        $('#editStoreStatus').val(String(row.store_status));
+
         storeEditModalInstance = new bootstrap.Modal(modalEl, { backdrop: true, keyboard: true });
         storeEditModalInstance.show();
     });
 
     $('#storeEditModal').on('hidden.bs.modal', function () {
-        $('#storeEditForm')[0].reset();
         this.removeAttribute('aria-hidden');
         this.removeAttribute('inert');
         if (storeEditModalInstance) { storeEditModalInstance.dispose(); storeEditModalInstance = null; }
@@ -1124,31 +1154,44 @@ $(document).ready(function () {
             return;
         }
 
-        const $btn = $('#btnStoreEditSave');
-        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
+        const storePayload = { id: id, store_name: name, store_status: status };
+        const $storeModal = $('#storeEditModal');
+        $storeModal.removeClass('fade');
+        $storeModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save Store',
+                message:     'Are you sure you want to save the changes to this store?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    const $btn = $('#btnStoreEditSave');
+                    $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
 
-        $.ajax({
-            url:      '../../index.php?controller=CostCenter&action=insert_store',
-            type:     'POST',
-            data:     { id: id, store_name: name, store_status: status },
-            dataType: 'json',
-            success: function (resp) {
-                if (resp.status === 'success') {
-                    loadStoreTable();
-                    if (storeEditModalInstance) storeEditModalInstance.hide();
-                    showToast('success', resp.message);
-                } else {
-                    showToast('error', resp.message);
+                    $.ajax({
+                        url:      '../../index.php?controller=CostCenter&action=insert_store',
+                        type:     'POST',
+                        data:     storePayload,
+                        dataType: 'json',
+                        success: function (resp) {
+                            if (resp.status === 'success') {
+                                loadStoreTable();
+                                showToast('success', resp.message);
+                            } else {
+                                showToast('error', resp.message);
+                            }
+                        },
+                        error: function (xhr) {
+                            console.error('[storeEditForm]', xhr.responseText);
+                            showToast('error', 'An error occurred.');
+                        },
+                        complete: function () {
+                            $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
+                        }
+                    });
                 }
-            },
-            error: function (xhr) {
-                console.error('[storeEditForm]', xhr.responseText);
-                showToast('error', 'An error occurred.');
-            },
-            complete: function () {
-                $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
-            }
+            });
         });
+        if (storeEditModalInstance) { storeEditModalInstance.hide(); } else { $storeModal.modal('hide'); }
     });
 
     /* ════════════════════════════════

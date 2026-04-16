@@ -38,20 +38,30 @@ class ReportMailer
     ): array {
         $fromEmail = $this->env('MAIL_FROM_ADDRESS', 'it-helpdesk@cobankiat.com.ph');
         $fromName  = $this->env('MAIL_FROM_NAME', 'AP Payroll Automation System');
-        $appUrl    = rtrim((string)$this->env('APP_URL', 'http://localhost/ap_payroll'), '/');
+        $appUrl    = rtrim((string)$this->env('APP_URL', 'http://172.30.5.9/ap_payroll'), '/');
 
-        // Resolve recipients ---------------------------------------------------
+        // Resolve recipients & CC ----------------------------------------------
+        $ccEmails = [];
+
         if ($overrideRecipient !== null) {
-            // Manual test call: send only to the specified address
+            // Manual test call: send only to the specified address, no CC
             $recipients = [$overrideRecipient];
         } else {
             $overrideTo = trim((string)$this->env('MAIL_OVERRIDE_TO', ''));
             if ($overrideTo !== '' && filter_var($overrideTo, FILTER_VALIDATE_EMAIL)) {
-                // Dev override: redirect all notifications to one inbox
+                // Dev override: redirect all notifications to one inbox, no CC
                 $recipients = [['email' => $overrideTo, 'name' => 'Dev Inbox']];
             } else {
-                // Production: fetch all active accounting users with a valid email
+                // Production: TO = active accounting users, CC = admins + super admins
                 $recipients = $this->userAccess->getActiveAccountingNotificationRecipients();
+                $ccEmails   = $this->userAccess->getActiveAdminCcEmails();
+
+                // Avoid CC-ing anyone already in the TO list
+                $toEmails = array_map(fn($r) => strtolower($r['email']), $recipients);
+                $ccEmails = array_values(array_filter(
+                    $ccEmails,
+                    fn($e) => !in_array(strtolower($e), $toEmails, true)
+                ));
             }
         }
 
@@ -86,7 +96,7 @@ class ReportMailer
                 $recipient['email'],
                 $subject,
                 $body,
-                [],
+                $ccEmails,
                 $fromEmail,
                 $fromName,
                 $altBody
@@ -146,7 +156,6 @@ class ReportMailer
     ): string {
         $fileRows = '';
         foreach ($files as $i => $file) {
-            $num      = $i + 1;
             $filename = htmlspecialchars((string)($file['filename'] ?? 'Unknown file'), ENT_QUOTES);
             $records  = isset($file['saved_rows'])
                 ? number_format((int)$file['saved_rows']) . ' record(s)'
@@ -156,10 +165,6 @@ class ReportMailer
             $fileRows .= <<<ROW
                 <tr style="background:{$bg};">
                   <td style="padding:11px 16px;font-size:13px;color:#374151;border-bottom:1px solid #e5e7eb;">
-                    <span style="display:inline-flex;align-items:center;justify-content:center;
-                                 width:20px;height:20px;background:#696cff;color:#fff;
-                                 border-radius:50%;font-size:10px;font-weight:700;
-                                 margin-right:8px;flex-shrink:0;">{$num}</span>
                     {$filename}
                   </td>
                   <td style="padding:11px 16px;font-size:13px;color:#6b7280;border-bottom:1px solid #e5e7eb;text-align:right;white-space:nowrap;">{$records}</td>
@@ -213,7 +218,7 @@ ROW;
                 <strong style="color:#111827;">{$countLabel}</strong> for processing on
                 <strong style="color:#111827;">{$dateNow}</strong>.
                 The file(s) have been validated and saved — please log in to review the data
-                and generate the accrual report.
+                and generate the uploading template.
               </p>
 
               <!-- File table -->

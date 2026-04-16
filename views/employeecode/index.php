@@ -41,7 +41,7 @@
                 <thead>
                     <tr>
                         <th>Employee ID</th>
-                        <th>Employee Name</th>
+                        <!-- <th>Employee Name</th> -->
                         <th>Vendor Code</th>
                         <th>Customer Code</th>
                         <th class="text-center" style="width:100px">Actions</th>
@@ -200,8 +200,8 @@
                             <span class="input-group-text"><i class="bx bx-toggle-left"></i></span>
                             <select class="form-select" id="editStatus" name="ec_status">
                                 <option value="">— Select Status —</option>
-                                <option value="ACTIVE">Active</option>
-                                <option value="INACTIVE">Inactive</option>
+                                <option value="1">Active</option>
+                                <option value="0">Inactive</option>
                             </select>
                         </div>
                     </div>

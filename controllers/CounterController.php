@@ -2,17 +2,22 @@
 require_once 'core/Response.php';
 require_once 'models/Counter.php';
 require_once 'models/AuditLogs.php';
+require_once 'models/Notification.php';
 
 class CounterController
 {
     private $counter;
     private $auditLogs;
+    private Notification $notif;
 
     public function __construct()
     {
-        $this->counter = new Counter();
+        $this->counter   = new Counter();
         $this->auditLogs = new AuditLogs();
+        $this->notif     = new Notification();
     }
+
+    private function actorEmpId(): int { return (int)($_SESSION['user']['employee_id'] ?? 0); }
 
     public function getAll($post)
     {
@@ -109,6 +114,10 @@ class CounterController
             "Added counter {$data['counter_code']} - {$data['counter_name']}"
         );
 
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_added', 'Counter Added',
+            "You added counter {$data['counter_code']} — {$data['counter_name']}.");
+
         Response::success("Counter added successfully.");
     }
 
@@ -135,6 +144,12 @@ class CounterController
                 "tbl_counter",
                 null,
                 "Added {$result['saved']} counter row(s)"
+            );
+            $n = (int)$result['saved'];
+            $this->notif->notifyPrivilegedActor(
+                $this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+                'record_added', 'Counter Added',
+                'You added ' . $n . ' counter' . ($n === 1 ? '' : 's') . '.'
             );
         }
 
@@ -192,6 +207,10 @@ class CounterController
             $data['counter_id'],
             "Updated counter {$data['counter_code']} - {$data['counter_name']}"
         );
+
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_updated', 'Counter Updated',
+            "You updated counter {$data['counter_code']} — {$data['counter_name']}.");
 
         Response::success("Counter updated successfully.");
     }

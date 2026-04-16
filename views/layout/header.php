@@ -59,6 +59,14 @@ $canAdmin = AccessControl::canAccessController($_SESSION['user'], 'companycode')
 $canUserAccessMaintenance = AccessControl::canAccessController($_SESSION['user'], 'useraccess');
 $canAuditTrail = AccessControl::canAccessController($_SESSION['user'], 'audittrail');
 $landingController = AccessControl::getLandingController($_SESSION['user']);
+$_al = AccessControl::normalizeAccessLevel($_SESSION['user']['access_level'] ?? null);
+$canNotifBell = $_al !== null && (
+    in_array($_al, [
+        AccessControl::ROLE_SUPER_ADMIN,
+        AccessControl::ROLE_ADMIN,
+    ], true)
+    || $canUpload
+);
 ?>
 <!DOCTYPE html>
 <html
@@ -209,19 +217,12 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
             </li>
             <?php endif; ?>
 
-            <!-- Generate Report -->
+            <!-- Payroll Report (GL + Accrual combined) -->
             <?php if ($canGenerate): ?>
             <li class="menu-item<?php echo ($currentPage === 'payrollreport') ? ' active' : ''; ?>">
               <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=payrollreport" class="menu-link">
-                <i class="menu-icon tf-icons bx bx-file-export"></i>
-                <div data-i18n="Generate Report">Generate Report</div>
-              </a>
-            </li>
-
-            <li class="menu-item<?php echo ($currentPage === 'accrual') ? ' active' : ''; ?>">
-              <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=accrual" class="menu-link">
-                <i class="menu-icon tf-icons bx bx-receipt"></i>
-                <div data-i18n="Accrual Report">Accrual Report</div>
+                <i class="menu-icon tf-icons bx bx-note"></i>
+                <div data-i18n="Payroll Report">Payroll Uploads</div>
               </a>
             </li>
             <?php endif; ?>
@@ -309,6 +310,44 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
             <div class="navbar-nav-right d-flex align-items-center" id="navbar-collapse">
 
                 <ul class="navbar-nav flex-row align-items-center ms-auto">
+
+                    <!-- ── Notifications Bell (Super Admin & Admin only) ── -->
+                    <?php if (!empty($canNotifBell)): ?>
+                    <li class="nav-item dropdown me-2" id="notifDropdown">
+                        <a class="nav-link position-relative p-2" href="javascript:void(0);"
+                           data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                           aria-expanded="false" id="notifBellToggle"
+                           style="line-height:1;">
+                            <i class="bx bx-bell fs-4"></i>
+                            <span id="notifBadge"
+                                  class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
+                                  style="display:none;font-size:10px;padding:2px 5px;min-width:18px;"></span>
+                        </a>
+                        <div class="dropdown-menu dropdown-menu-end shadow-lg p-0"
+                             style="min-width:360px;max-width:400px;border-radius:10px;overflow:hidden;">
+                            <!-- Header -->
+                            <div class="d-flex align-items-center justify-content-between px-4 py-3 border-bottom bg-white">
+                                <h6 class="mb-0 fw-bold">Notifications</h6>
+                                <a href="javascript:void(0);" id="notifMarkAllRead"
+                                   class="text-muted small text-decoration-none"
+                                   title="Mark all as read">
+                                    <i class="bx bx-check-double me-1"></i>Mark all read
+                                </a>
+                            </div>
+                            <!-- List -->
+                            <div style="max-height:380px;overflow-y:auto;" id="notifScrollArea">
+                                <ul class="list-group list-group-flush mb-0" id="notifList">
+                                    <li class="list-group-item text-center py-5 text-muted border-0">
+                                        <i class="bx bx-bell-off fs-3 d-block mb-1"></i>
+                                        No notifications yet
+                                    </li>
+                                </ul>
+                            </div>
+                        </div>
+                    </li>
+                    <?php endif; ?>
+                    <!-- / Notifications Bell -->
+
                     <!-- User -->
                     <li class="nav-item navbar-dropdown dropdown-user dropdown me-3">
                     <a class="nav-link dropdown-toggle hide-arrow" href="javascript:void(0);" data-bs-toggle="dropdown">
@@ -357,7 +396,7 @@ $landingController = AccessControl::getLandingController($_SESSION['user']);
           <!-- / Navbar -->
 
           <!-- Toast Container -->
-          <div id="toast-container" class="position-fixed top-0 start-50 translate-middle-x p-3" style="z-index: 1090;"></div>
+          <div id="toast-container" class="toast-container position-fixed top-0 end-0 p-3" style="z-index:1090;"></div>
 
           <!-- Content wrapper -->
           <div class="content-wrapper">

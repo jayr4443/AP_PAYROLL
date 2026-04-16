@@ -1,14 +1,80 @@
 <?php
 require_once 'models/PayrollReport.php';
+require_once 'models/Accrual.php';
 require_once 'core/Response.php';
+require_once 'core/AccessControl.php';
 
 class PayrollReportController
 {
+    private const UI_SESSION_KEY = 'payroll_report_ui';
+
     private PayrollReport $model;
 
     public function __construct()
     {
         $this->model = new PayrollReport();
+    }
+
+    // ── UI state (session) — restore selected runs + active dropdown index ──
+
+    public function getUiState(): void
+    {
+        $raw = $_SESSION[self::UI_SESSION_KEY] ?? null;
+        if (!is_array($raw)) {
+            Response::json([
+                'status' => 'success',
+                'data'   => ['summary_ids' => [], 'active_index' => 0],
+            ]);
+            return;
+        }
+
+        $ids = array_values(array_filter(
+            array_map('intval', (array)($raw['summary_ids'] ?? [])),
+            fn ($v) => $v > 0
+        ));
+        $active = max(0, (int)($raw['active_index'] ?? 0));
+
+        Response::json([
+            'status' => 'success',
+            'data'   => ['summary_ids' => $ids, 'active_index' => $active],
+        ]);
+    }
+
+    public function saveUiState(): void
+    {
+        while (ob_get_level()) {
+            ob_end_clean();
+        }
+
+        $raw  = file_get_contents('php://input');
+        $body = $raw ? json_decode($raw, true) : null;
+
+        $ids = array_values(array_filter(
+            array_map('intval', (array)($body['summary_ids'] ?? [])),
+            fn ($v) => $v > 0
+        ));
+        $active = max(0, (int)($body['active_index'] ?? 0));
+
+        $_SESSION[self::UI_SESSION_KEY] = [
+            'summary_ids'  => $ids,
+            'active_index' => $active,
+        ];
+
+        Response::json(['status' => 'success']);
+    }
+
+    private function assertCanExportPayrollReport(): void
+    {
+        if (!AccessControl::canExportPayrollReport($_SESSION['user'] ?? [])) {
+            Response::json(['status' => 'error', 'message' => 'You do not have permission to generate or download GL reports.']);
+        }
+    }
+
+    private function denyExportHttp(): void
+    {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo 'You do not have permission to download reports.';
     }
 
     // ── 1. List all payroll summaries ────────────────────────────────────────
@@ -25,6 +91,8 @@ class PayrollReportController
     public function generateReport(): void
     {
         while (ob_get_level()) ob_end_clean();
+
+        $this->assertCanExportPayrollReport();
 
         $raw  = file_get_contents('php://input');
         $body = $raw ? json_decode($raw, true) : null;
@@ -75,11 +143,16 @@ class PayrollReportController
         Response::json(['status' => 'success', 'data' => $data]);
     }
 
-    // ── 4. Export: generate and stream the Excel file ───────────────────────
+    // ── 4. Export single-sheet (GL report only) ─────────────────────────────
     // Expects POST: summary_ids = "1,2,3"
 
     public function exportReport($post = []): void
     {
+        if (!AccessControl::canExportPayrollReport($_SESSION['user'] ?? [])) {
+            $this->denyExportHttp();
+            return;
+        }
+
         $idsRaw = trim((string)($post['summary_ids'] ?? ''));
 
         $ids = array_filter(
@@ -97,6 +170,74 @@ class PayrollReportController
         $filename = 'payroll_report_' . date('Ymd_His');
 
         $this->model->exportToExcel($rows, $filename);
+    }
+
+    // ── 5. Preview: generate both report + accrual rows for the modal ───────
+    // Expects JSON body: { "summary_ids": [1,2,3] }
+
+    public function generatePreview(): void
+    {
+        while (ob_get_level()) ob_end_clean();
+
+        $this->assertCanExportPayrollReport();
+
+        $raw  = file_get_contents('php://input');
+        $body = $raw ? json_decode($raw, true) : null;
+
+        $ids = array_filter(
+            array_map('intval', (array)($body['summary_ids'] ?? [])),
+            fn($v) => $v > 0
+        );
+
+        if (empty($ids)) {
+            Response::json(['status' => 'error', 'message' => 'No summaries selected.']);
+            return;
+        }
+
+        $ids         = array_values($ids);
+        $reportRows  = $this->model->generateRows($ids);
+        $accrual     = new Accrual();
+        $accrualRows = $accrual->generateRows($ids);
+
+        Response::json([
+            'status' => 'success',
+            'data'   => [
+                'report'  => $reportRows,
+                'accrual' => $accrualRows,
+            ]
+        ]);
+    }
+
+    // ── 6. Export combined 2-sheet workbook (GL Report + Accrual) ───────────
+    // Expects POST: summary_ids = "1,2,3"
+
+    public function exportCombined($post = []): void
+    {
+        if (!AccessControl::canExportPayrollReport($_SESSION['user'] ?? [])) {
+            $this->denyExportHttp();
+            return;
+        }
+
+        $idsRaw = trim((string)($post['summary_ids'] ?? ''));
+
+        $ids = array_filter(
+            array_map('intval', explode(',', $idsRaw)),
+            fn($v) => $v > 0
+        );
+
+        if (empty($ids)) {
+            http_response_code(400);
+            echo 'No summaries selected.';
+            return;
+        }
+
+        $ids         = array_values($ids);
+        $reportRows  = $this->model->generateRows($ids);
+        $accrual     = new Accrual();
+        $accrualRows = $accrual->generateRows($ids);
+        $filename    = 'payroll_report_' . date('Ymd_His');
+
+        $this->model->exportToExcelCombined($reportRows, $accrualRows, $filename);
     }
 }
 ?>

@@ -67,6 +67,18 @@ window.initSelect2Dropdowns = function (context) {
     });
 };
 
+/** Keep native <select> and Select2 UI in sync (call after modal shown / Select2 init). */
+window.syncSelectValue = function ($select, value) {
+    if (!$select || !$select.length) return;
+    const v = value === undefined || value === null ? '' : String(value);
+    $select.val(v);
+    if ($select.hasClass('select2-hidden-accessible')) {
+        $select.trigger('change.select2');
+    } else {
+        $select.trigger('change');
+    }
+};
+
 $(document).on('click', '#logoutLink', function () {
     localStorage.removeItem('login_info');
 });
@@ -160,56 +172,68 @@ function getTimeLabel(timestamp) {
   return `${days}d ago`;
 }
 
-// Toast notification function
+// Toast notification
 function showToast(type, message) {
-  const toastContainer = document.getElementById('toast-container');
-  const createdAt = Date.now(); // dynamic timestamp reference
+  const container = document.getElementById('toast-container');
+  if (!container) return;
 
-  // Theme decision (controller-like, not view hardcoded)
-  const theme = {
-    success: { bg: 'bg-success', icon: 'bx-check-circle', title: 'Success' },
-    error:   { bg: 'bg-danger',  icon: 'bx-error-circle',  title: 'Error'   },
-    warning: { bg: 'bg-warning', icon: 'bx-info-circle',   title: 'Warning' }
-  };
+  const cfg = {
+    success: { icon: 'bx-check-circle',  cls: 'text-success', bar: '#198754' },
+    error:   { icon: 'bx-x-circle',      cls: 'text-danger',  bar: '#dc3545' },
+    warning: { icon: 'bx-error-circle',  cls: 'text-warning', bar: '#ffc107' },
+    info:    { icon: 'bx-info-circle',   cls: 'text-info',    bar: '#0dcaf0' },
+  }[type] || { icon: 'bx-bell', cls: 'text-secondary', bar: '#6c757d' };
 
-  const { bg, icon, title } = theme[type] || { bg: 'bg-secondary', icon: 'bx-bell', title: 'Notice' };
+  const delay = 4500;
+  const id = 'toast-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
 
-  const toastId = `toast-${createdAt}`;
-
-  const toastHTML = `
-    <div id="${toastId}" class="bs-toast toast fade show ${bg}" role="alert" aria-live="assertive" aria-atomic="true">
-      <div class="toast-header">
-        <i class="bx ${icon} me-2"></i>
-        <div class="me-auto fw-semibold">${title}</div>
-        <small class="time-label">${getTimeLabel(createdAt)}</small>
+  container.insertAdjacentHTML('beforeend', `
+    <div id="${id}" class="toast mt-2"
+         role="alert" aria-live="assertive" aria-atomic="true"
+         style="min-width:300px;max-width:380px;
+                border:1px solid rgba(0,0,0,.10);
+                box-shadow:0 4px 18px rgba(0,0,0,.18);
+                border-radius:.5rem;
+                background:#fff;
+                overflow:hidden;">
+      <div class="d-flex align-items-center">
+        <div class="toast-body d-flex align-items-start gap-2 flex-grow-1 py-3 ps-3"
+             style="font-size:.875rem;line-height:1.4;">
+          <i class="bx ${cfg.icon} ${cfg.cls} flex-shrink-0 mt-1" style="font-size:1.2rem;"></i>
+          <span class="text-body">${message}</span>
+        </div>
+        <button type="button" class="btn-close me-3 flex-shrink-0"
+                data-bs-dismiss="toast" aria-label="Close"></button>
       </div>
-      <div class="toast-body text-white">
-        ${message}
+      <!-- Progress bar -->
+      <div style="height:3px; background:rgba(0,0,0,.06);">
+        <div id="${id}-bar"
+             style="height:100%;
+                    width:100%;
+                    background:${cfg.bar};
+                    transition:width ${delay}ms linear;"></div>
       </div>
     </div>
-  `;
+  `);
 
-  toastContainer.insertAdjacentHTML('beforeend', toastHTML);
+  const el = document.getElementById(id);
+  const bar = document.getElementById(`${id}-bar`);
+  if (!el) return;
 
-  const toastElement = document.getElementById(toastId);
-  const bsToast = new bootstrap.Toast(toastElement, { autohide: true, delay: 5000 });
-  bsToast.show();
+  new bootstrap.Toast(el, { autohide: true, delay }).show();
 
-  // Update time label while toast is visible (optional but very MVC-clean)
-  const timeLabelEl = toastElement.querySelector('.time-label');
-  const interval = setInterval(() => {
-    if (timeLabelEl) timeLabelEl.textContent = getTimeLabel(createdAt);
-  }, 1000);
+  // Trigger shrink on next frame so the transition fires
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    bar.style.width = '0%';
+  }));
 
-  toastElement.addEventListener('hidden.bs.toast', () => {
-    clearInterval(interval);
-    toastElement.remove();
-  });
+  el.addEventListener('hidden.bs.toast', () => el.remove());
 }
 
 function normalizeAjaxResponse(response) {
   return typeof response === 'string' ? JSON.parse(response) : response;
 }
+
 
     window.loadCompanyCodes = function(selectedId = null) {
     return new Promise((resolve, reject) => {
@@ -393,4 +417,44 @@ window.loadStores = function(selectedId = null) {
             }
         });
     });
+};
+
+/**
+ * Show a compact confirmation modal after the caller's modal has already closed.
+ * Flow: Save clicked → main modal hides → this confirmation pops up → confirm → AJAX.
+ */
+window.showConfirm = function ({
+    title        = 'Confirm Action',
+    message      = 'Are you sure you want to proceed?',
+    subMessage   = '',
+    confirmText  = 'Yes, Proceed',
+    confirmClass = 'btn-primary',
+    onConfirm,
+    onCancel
+} = {}) {
+    const $modal = $('#globalConfirmModal');
+
+    $modal.find('#globalConfirmTitle').text(title);
+    // Support HTML in message and subMessage
+    $modal.find('#globalConfirmMessage').html(message);
+    $modal.find('#globalConfirmSubMessage').html(subMessage).toggle(subMessage !== '');
+
+    const $btn = $modal.find('#globalConfirmBtn');
+    $btn.text(confirmText).attr('class', 'btn btn-sm ' + confirmClass);
+
+    let confirmed = false;
+
+    $btn.off('click.confirm').on('click.confirm', function () {
+        confirmed = true;
+        $modal.modal('hide');
+        if (typeof onConfirm === 'function') onConfirm();
+    });
+
+    $modal.off('hidden.bs.modal.confirmCleanup').on('hidden.bs.modal.confirmCleanup', function () {
+        $btn.off('click.confirm');
+        $modal.off('hidden.bs.modal.confirmCleanup');
+        if (!confirmed && typeof onCancel === 'function') onCancel();
+    });
+
+    $modal.modal('show');
 };

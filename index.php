@@ -19,13 +19,13 @@ if (!$isAuthenticated && !$isPublicController) {
         Response::json(['status' => 'error', 'message' => 'Please log in first.']);
     }
 
-    $appUrl = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://localhost:8080/ap_payroll'), '/');
+    $appUrl = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://172.30.5.9/ap_payroll'), '/');
     header('Location: ' . $appUrl . '/index.php?controller=login');
     exit;
 }
 
 if ($isAuthenticated && $controller === 'login' && !isset($_GET['action']) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
-    $appUrl = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://localhost:8080/ap_payroll'), '/');
+    $appUrl = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://172.30.5.9/ap_payroll'), '/');
     header('Location: ' . $appUrl . '/index.php?controller=' . AccessControl::getLandingController($_SESSION['user']));
     exit;
 }
@@ -35,7 +35,7 @@ if ($isAuthenticated && !$isPublicController && !AccessControl::canAccessControl
         Response::json(['status' => 'error', 'message' => 'You do not have access to this page.']);
     }
 
-    $appUrl = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://localhost:8080/ap_payroll'), '/');
+    $appUrl = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://172.30.5.9/ap_payroll'), '/');
     header('Location: ' . $appUrl . '/index.php?controller=' . AccessControl::getLandingController($_SESSION['user']));
     exit;
 }

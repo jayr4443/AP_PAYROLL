@@ -24,8 +24,18 @@ class AudittrailController
 
         $actionFilter = trim((string)($post['action_filter'] ?? 'all'));
         $tableFilter = trim((string)($post['table_filter'] ?? ''));
+        $dateFrom = isset($post['date_from']) ? trim((string)$post['date_from']) : '';
+        $dateTo   = isset($post['date_to']) ? trim((string)$post['date_to']) : '';
 
-        $result = $this->auditLogs->getPaginated($start, $length, $search, $actionFilter, $tableFilter);
+        $result = $this->auditLogs->getPaginated(
+            $start,
+            $length,
+            $search,
+            $actionFilter,
+            $tableFilter,
+            $dateFrom !== '' ? $dateFrom : null,
+            $dateTo !== '' ? $dateTo : null
+        );
         if ($result === false) {
             Response::error('Failed to fetch audit logs.');
         }

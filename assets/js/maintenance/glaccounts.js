@@ -75,9 +75,9 @@ $(document).ready(function () {
                     searchable: false,
                     className: 'text-center',
                     render: function (data, type, row) {
-                        rowCache.set(String(row.account_id), row);
-                        return '<button type="button" class="btn btn-sm btn-icon btn-outline-primary edit-account-btn" title="Edit" data-id="' +
-                            escHtml(String(row.account_id)) +
+                        if (type !== 'display') return '';
+                        return '<button type="button" class="btn btn-sm btn-icon btn-outline-primary edit-account-btn" title="Edit" data-row="' +
+                            escHtml(JSON.stringify(row)) +
                             '"><i class="bx bx-edit-alt"></i></button>';
                     }
                 }
@@ -593,75 +593,63 @@ $(document).ready(function () {
             return;
         }
 
-        const $btn = $('#btnSaveGrid');
-        $btn.prop('disabled', true)
-            .html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
+        const $addModal = $('#glAccountModal');
+        $addModal.removeClass('fade');
+        $addModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save GL Accounts',
+                message:     'Are you sure you want to save ' + payload.length + ' row' + (payload.length !== 1 ? 's' : '') + '?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    const $btn = $('#btnSaveGrid');
+                    $btn.prop('disabled', true)
+                        .html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
 
-        $.ajax({
-            url: '../../index.php?controller=GLAccounts&action=bulkInsert',
-            type: 'POST',
-            data: { rows: JSON.stringify(payload) },
-            dataType: 'json'
-        }).done(function (resp) {
-            if (!resp || resp.status !== 'success' || !resp.data) {
-                const msg = (resp && resp.message) ? resp.message : 'Bulk save failed.';
-                showToast('error', msg);
-                return;
-            }
-
-            const saved = Number(resp.data.saved || 0);
-            const failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
-
-            if (saved > 0) {
-                loadGlAccountDataTable();
-            }
-
-            if (failures.length === 0) {
-                $('#glAccountModal').modal('hide');
-                showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
-                return;
-            }
-
-            clearGrid();
-            failures.forEach(function (row) {
-                addGridRow(
-                    row.account_number || '',
-                    row.account_name || '',
-                    row.assignment || '',
-                    row.reference_key || '',
-                    row.account_type || 'S',
-                    row.spgl_indicator || ''
-                );
+                    $.ajax({
+                        url: '../../index.php?controller=GLAccounts&action=bulkInsert',
+                        type: 'POST',
+                        data: { rows: JSON.stringify(payload) },
+                        dataType: 'json'
+                    }).done(function (resp) {
+                        if (!resp || resp.status !== 'success' || !resp.data) {
+                            showToast('error', (resp && resp.message) ? resp.message : 'Bulk save failed.');
+                            return;
+                        }
+                        const saved    = Number(resp.data.saved || 0);
+                        const failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
+                        if (saved > 0) { loadGlAccountDataTable(); }
+                        if (failures.length === 0) {
+                            showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
+                        } else {
+                            showToast('error', 'Saved ' + saved + ', ' + failures.length + ' failed: ' + (failures[0].message || 'duplicate or invalid.'));
+                        }
+                    }).fail(function (xhr) {
+                        showToast('error', (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Bulk save request failed.');
+                    }).always(function () {
+                        $btn.prop('disabled', false)
+                            .html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
+                    });
+                }
             });
-            renumberGrid();
-            updateGridCount();
-
-            const firstError = failures[0].message || 'One or more rows failed.';
-            showGridError('Saved ' + saved + ' row' + (saved !== 1 ? 's' : '') +
-                '. ' + failures.length + ' failed. ' + firstError);
-            showToast('error', failures.length + ' row' + (failures.length !== 1 ? 's' : '') + ' failed. Please review and save again.');
-            focusCell(0, 0);
-        }).fail(function (xhr) {
-            const msg = (xhr && xhr.responseJSON && xhr.responseJSON.message)
-                ? xhr.responseJSON.message
-                : 'Bulk save request failed. Please try again.';
-            showToast('error', msg);
-        }).always(function () {
-            $btn.prop('disabled', false)
-                .html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
         });
+        $addModal.modal('hide');
     }
 
     let editModalInstance = null;
 
     $(document).on('click', '.edit-account-btn', function () {
-        const id = String($(this).data('id'));
-        const accountData = rowCache.get(id);
+        const tr = $(this).closest('tr');
+        const accountData = glTable.row(tr).data();
+        if (!accountData) { showToast('error', 'Unable to load selected row.'); return; }
 
-        if (!accountData) {
-            showToast('error', 'Unable to load selected row.');
-            return;
-        }
+        $('#editForm')[0].reset();
+
+        const modalEl = document.getElementById('editModal');
+        const $editModal = $(modalEl);
+        if (editModalInstance) { editModalInstance.dispose(); editModalInstance = null; }
+        modalEl.removeAttribute('aria-hidden');
+        modalEl.removeAttribute('inert');
 
         $('#editId').val(accountData.account_id);
         $('#editCode').val(accountData.account_number);
@@ -671,31 +659,22 @@ $(document).ready(function () {
         $('#editAccountType').val(accountData.account_type || 'S');
         $('#editSpglIndicator').val(accountData.spgl_indicator || '');
 
-        let status = String(accountData.account_status ?? '').toUpperCase().trim();
-        if (status === '1') status = 'ACTIVE';
-        if (status === '0') status = 'INACTIVE';
-        $('#editStatus').val(status);
+        $('#editStatus').val(String(accountData.account_status ?? ''));
 
-        const modalEl = document.getElementById('editModal');
-        if (editModalInstance) {
-            editModalInstance.dispose();
-            editModalInstance = null;
-        }
+        $editModal.off('shown.bs.modal.syncSelect').one('shown.bs.modal.syncSelect', function () {
+            if (typeof window.syncSelectValue === 'function') {
+                window.syncSelectValue($('#editStatus'), accountData.account_status);
+            }
+        });
 
-        modalEl.removeAttribute('aria-hidden');
-        modalEl.removeAttribute('inert');
         editModalInstance = new bootstrap.Modal(modalEl, { backdrop: true, keyboard: true });
         editModalInstance.show();
     });
 
     $('#editModal').on('hidden.bs.modal', function () {
-        $('#editForm')[0].reset();
         this.removeAttribute('aria-hidden');
         this.removeAttribute('inert');
-        if (editModalInstance) {
-            editModalInstance.dispose();
-            editModalInstance = null;
-        }
+        if (editModalInstance) { editModalInstance.dispose(); editModalInstance = null; }
     });
 
     $('#editForm').on('submit', function (e) {
@@ -708,12 +687,9 @@ $(document).ready(function () {
         const referenceKey = $('#editReferenceKey').val().trim();
         const accountType = $('#editAccountType').val().trim().toUpperCase();
         const spglIndicator = $('#editSpglIndicator').val().trim().toUpperCase();
-        let accountStatus = $('#editStatus').val().trim().toUpperCase();
+        const accountStatus = $('#editStatus').val().trim();
 
-        if (accountStatus === 'ACTIVE') accountStatus = '1';
-        if (accountStatus === 'INACTIVE') accountStatus = '0';
-
-        if (!id || !accountNumber || !accountName || !assignment || !accountType || !accountStatus) {
+        if (!id || !accountNumber || !accountName || !assignment || !accountType || accountStatus === '') {
             showToast('error', 'Account number, account name, assignment, account type, and status are required.');
             return;
         }
@@ -729,31 +705,43 @@ $(document).ready(function () {
             account_status: accountStatus
         };
 
-        const $btn = $('#btnEditSave');
-        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
+        const $editModal = $('#editModal');
+        $editModal.removeClass('fade');
+        $editModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save GL Account',
+                message:     'Are you sure you want to save the changes to this GL account?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    const $btn = $('#btnEditSave');
+                    $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
 
-        $.ajax({
-            url: '../../index.php?controller=GLAccounts&action=update',
-            type: 'POST',
-            data: formData,
-            dataType: 'json',
-            success: function (response) {
-                if (response.status === 'success') {
-                    loadGlAccountDataTable();
-                    if (editModalInstance) editModalInstance.hide();
-                    showToast('success', response.message);
-                } else {
-                    showToast('error', response.message);
+                    $.ajax({
+                        url: '../../index.php?controller=GLAccounts&action=update',
+                        type: 'POST',
+                        data: formData,
+                        dataType: 'json',
+                        success: function (response) {
+                            if (response.status === 'success') {
+                                loadGlAccountDataTable();
+                                showToast('success', response.message);
+                            } else {
+                                showToast('error', response.message);
+                            }
+                        },
+                        error: function (xhr) {
+                            console.error('[editForm] AJAX Error:', xhr.responseText);
+                            showToast('error', 'An error occurred. Please check the console.');
+                        },
+                        complete: function () {
+                            $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
+                        }
+                    });
                 }
-            },
-            error: function (xhr) {
-                console.error('[editForm] AJAX Error:', xhr.responseText);
-                showToast('error', 'An error occurred. Please check the console.');
-            },
-            complete: function () {
-                $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
-            }
+            });
         });
+        if (editModalInstance) { editModalInstance.hide(); } else { $editModal.modal('hide'); }
     });
 
     $('#btnExport').on('click', function () {

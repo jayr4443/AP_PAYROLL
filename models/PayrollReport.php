@@ -1,5 +1,6 @@
 <?php
 require_once 'core/Database.php';
+require_once __DIR__ . '/PayrollUpload.php';
 require_once 'vendor/autoload.php';
 
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -62,13 +63,19 @@ class PayrollReport extends Database
     public function getUploadedPreview(int $summaryId): array
     {
         if ($summaryId <= 0) {
-            return ['header' => [], 'register' => [], 'deductions' => []];
+            return [
+                'header'     => [],
+                'register'   => [],
+                'deductions' => [],
+                'meta'       => ['departments_without_cost_center' => 0],
+            ];
         }
 
         $conn = $this->connect();
 
         $hStmt = $conn->prepare(
             "SELECT ps.summary_id,
+                    ps.company_code_id,
                     ps.month_period,
                     ps.period_cover,
                     ps.payroll_classification,
@@ -85,9 +92,19 @@ class PayrollReport extends Database
         $hStmt->execute();
         $header = $hStmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
+        $companyCodeId = (int)($header['company_code_id'] ?? 0);
+        if ($companyCodeId > 0) {
+            $this->backfillCostCentersForSummary($summaryId, $companyCodeId, $conn);
+        }
+
         $rStmt = $conn->prepare(
             "SELECT pd.detail_id,
-                    COALESCE(vcc.department, '')  AS department,
+                    COALESCE(
+                        NULLIF(TRIM(vcc.department), ''),
+                        apd.department,
+                        NULLIF(TRIM(pd.department_name), ''),
+                        ''
+                    ) AS department,
                     COALESCE(vcc.cost_center, '') AS cost_center,
                     pd.manning,
                     pd.overtime,
@@ -109,7 +126,9 @@ class PayrollReport extends Database
                     pd.phic_er_share,
                     pd.hdmf_er_share
                FROM tbl_payroll_details pd
-               LEFT JOIN vw_cost_center_details vcc ON vcc.cc_id = pd.cc_id
+               LEFT JOIN vw_cost_center vcc ON vcc.cc_id = pd.cc_id
+               LEFT JOIN tbl_department pd_dep ON pd_dep.department_id = pd.department_id
+               LEFT JOIN db_appraisal.tbl_department apd ON apd.id = pd_dep.central_dept_id
               WHERE pd.summary_id = :sid
               ORDER BY pd.detail_id ASC"
         );
@@ -169,11 +188,87 @@ class PayrollReport extends Database
             ];
         }
 
+        $meta = [
+            'departments_without_cost_center' => $this->countDistinctDepartmentsMissingCostCenter($registerRows),
+        ];
+
         return [
             'header'     => $header,
             'register'   => array_values($registerRows),
             'deductions' => array_values($dedMap),
+            'meta'       => $meta,
         ];
+    }
+
+    /**
+     * For rows still missing cc_id, try current cost-center maintenance and persist cc_id when unique match.
+     */
+    private function backfillCostCentersForSummary(int $summaryId, int $companyCodeId, PDO $conn): void
+    {
+        if ($companyCodeId <= 0 || $summaryId <= 0) {
+            return;
+        }
+
+        $upload = new PayrollUpload();
+        $sel    = $conn->prepare(
+            "SELECT pd.detail_id,
+                    COALESCE(
+                        NULLIF(TRIM(vcc.department), ''),
+                        apd.department,
+                        NULLIF(TRIM(pd.department_name), ''),
+                        ''
+                    ) AS department_label
+               FROM tbl_payroll_details pd
+               LEFT JOIN vw_cost_center vcc ON vcc.cc_id = pd.cc_id
+               LEFT JOIN tbl_department pd_dep ON pd_dep.department_id = pd.department_id
+               LEFT JOIN db_appraisal.tbl_department apd ON apd.id = pd_dep.central_dept_id
+              WHERE pd.summary_id = :sid
+                AND (pd.cc_id IS NULL OR pd.cc_id = 0)"
+        );
+        $sel->bindValue(':sid', $summaryId, PDO::PARAM_INT);
+        $sel->execute();
+
+        $upd = $conn->prepare(
+            'UPDATE tbl_payroll_details SET cc_id = :cc_id WHERE detail_id = :did AND summary_id = :sid'
+        );
+
+        foreach ($sel->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $label = trim((string)($row['department_label'] ?? ''));
+            if ($label === '') {
+                continue;
+            }
+            $resolved = $upload->tryResolveCostCenter($companyCodeId, $label);
+            if ($resolved === null) {
+                continue;
+            }
+            $upd->bindValue(':cc_id', $resolved['cc_id'], PDO::PARAM_INT);
+            $upd->bindValue(':did', (int)$row['detail_id'], PDO::PARAM_INT);
+            $upd->bindValue(':sid', $summaryId, PDO::PARAM_INT);
+            $upd->execute();
+        }
+    }
+
+    /**
+     * Distinct department labels that still have no cost center code on the row (after backfill).
+     *
+     * @param list<array<string, mixed>> $registerRows
+     */
+    private function countDistinctDepartmentsMissingCostCenter(array $registerRows): int
+    {
+        $seen = [];
+        foreach ($registerRows as $r) {
+            $cc = trim((string)($r['cost_center'] ?? ''));
+            if ($cc !== '') {
+                continue;
+            }
+            $d = trim((string)($r['department'] ?? ''));
+            if ($d === '') {
+                continue;
+            }
+            $seen[$d] = true;
+        }
+
+        return count($seen);
     }
 
     /**
@@ -208,6 +303,11 @@ class PayrollReport extends Database
         $all   = [];
 
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $summary) {
+            $sid = (int)($summary['summary_id'] ?? 0);
+            $cid = (int)($summary['company_code_id'] ?? 0);
+            if ($sid > 0 && $cid > 0) {
+                $this->backfillCostCentersForSummary($sid, $cid, $conn);
+            }
             $lines = $this->buildLineItems($summary, $conn, $glMap);
             foreach ($lines as $row) {
                 $all[] = $row;
@@ -218,19 +318,61 @@ class PayrollReport extends Database
     }
 
     /**
-     * Export rows to an .xlsx file and stream to browser.
-     * _type and _group_label meta-fields are stripped automatically.
+     * Export rows to a single-sheet .xlsx and stream to browser.
      */
     public function exportToExcel(array $rows, string $filename = 'payroll_report'): void
     {
         while (ob_get_level()) ob_end_clean();
 
         $spreadsheet = new Spreadsheet();
-        $sheet       = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Report');
         $spreadsheet->getDefaultStyle()->getFont()->setName('Arial')->setSize(11);
 
-        // Header row
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Report');
+        $this->writeSheetFromRows($sheet, $rows);
+
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header("Content-Disposition: attachment; filename=\"{$filename}.xlsx\"");
+        header('Cache-Control: max-age=0');
+        (new Xlsx($spreadsheet))->save('php://output');
+        exit;
+    }
+
+    /**
+     * Export GL-report rows + accrual rows as a 2-sheet .xlsx and stream to browser.
+     * Sheet 1 = "GL Report", Sheet 2 = "Accrual".
+     */
+    public function exportToExcelCombined(array $reportRows, array $accrualRows, string $filename = 'payroll_combined'): void
+    {
+        while (ob_get_level()) ob_end_clean();
+
+        $spreadsheet = new Spreadsheet();
+        $spreadsheet->getDefaultStyle()->getFont()->setName('Arial')->setSize(11);
+
+        $sheet1 = $spreadsheet->getActiveSheet();
+        $sheet1->setTitle('GL Report');
+        $this->writeSheetFromRows($sheet1, $reportRows);
+
+        $sheet2 = $spreadsheet->createSheet();
+        $sheet2->setTitle('Accrual');
+        $this->writeSheetFromRows($sheet2, $accrualRows);
+
+        $spreadsheet->setActiveSheetIndex(0);
+
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header("Content-Disposition: attachment; filename=\"{$filename}.xlsx\"");
+        header('Cache-Control: max-age=0');
+        (new Xlsx($spreadsheet))->save('php://output');
+        exit;
+    }
+
+    /**
+     * Writes report rows (header + data + styling) onto the given worksheet.
+     * Used by both single-sheet and combined exports.
+     */
+    private function writeSheetFromRows(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, array $rows): void
+    {
+        // ── Column headers ────────────────────────────────────────────────────
         foreach (self::EXPORT_HEADERS as $i => $label) {
             $col = Coordinate::stringFromColumnIndex($i + 1);
             $sheet->setCellValue("{$col}1", $label);
@@ -238,13 +380,13 @@ class PayrollReport extends Database
 
         $lastCol = Coordinate::stringFromColumnIndex(count(self::EXPORT_HEADERS));
         $sheet->getStyle("A1:{$lastCol}1")->applyFromArray([
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => 11, 'name' => 'Arial'],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '000000']],
+            'font'      => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => 11, 'name' => 'Arial'],
+            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '000000']],
             'alignment' => ['horizontal' => 'center', 'vertical' => 'center'],
         ]);
         $sheet->getRowDimension(1)->setRowHeight(18);
 
-        // Data rows
+        // ── Data rows ─────────────────────────────────────────────────────────
         foreach ($rows as $ri => $row) {
             $rowNum = $ri + 2;
             foreach (self::EXPORT_KEYS as $ci => $key) {
@@ -256,133 +398,91 @@ class PayrollReport extends Database
             }
         }
 
-        // Per-row/cell styling rules
-        $accountCol    = Coordinate::stringFromColumnIndex(array_search('account', self::EXPORT_KEYS, true) + 1);
-        $costCenterCol = Coordinate::stringFromColumnIndex(array_search('cost_center', self::EXPORT_KEYS, true) + 1);
+        // ── Per-row / per-cell colour rules ───────────────────────────────────
+        $accountCol    = Coordinate::stringFromColumnIndex(array_search('account',       self::EXPORT_KEYS, true) + 1);
+        $costCenterCol = Coordinate::stringFromColumnIndex(array_search('cost_center',   self::EXPORT_KEYS, true) + 1);
         $profitCtrCol  = Coordinate::stringFromColumnIndex(array_search('profit_center', self::EXPORT_KEYS, true) + 1);
-        $amtDcCol      = Coordinate::stringFromColumnIndex(array_search('amount_in_dc', self::EXPORT_KEYS, true) + 1);
-        $amtLcCol      = Coordinate::stringFromColumnIndex(array_search('amount_in_lc', self::EXPORT_KEYS, true) + 1);
+        $amtDcCol      = Coordinate::stringFromColumnIndex(array_search('amount_in_dc',  self::EXPORT_KEYS, true) + 1);
+        $amtLcCol      = Coordinate::stringFromColumnIndex(array_search('amount_in_lc',  self::EXPORT_KEYS, true) + 1);
 
         foreach ($rows as $ri => $row) {
             $rowNum   = $ri + 2;
             $styleTag = (string)($row['_style_tag'] ?? '');
             $amt      = (float)($row['amount_in_dc'] ?? 0);
 
-            // Cells with data and positive amount
             if ($amt > 0) {
                 foreach (self::EXPORT_KEYS as $ci => $key) {
                     $val = $row[$key] ?? '';
                     if ($val === '' || $val === null) continue;
                     $col = Coordinate::stringFromColumnIndex($ci + 1);
-                    $sheet->getStyle("{$col}{$rowNum}")
-                        ->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('FFFF99');
+                    $sheet->getStyle("{$col}{$rowNum}")->getFill()
+                          ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('FFFF99');
                 }
             }
 
-            // Negative amount cells
             if ($amt < 0) {
-                $sheet->getStyle("{$amtDcCol}{$rowNum}")
-                    ->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('538DD5');
-                $sheet->getStyle("{$amtLcCol}{$rowNum}")
-                    ->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('538DD5');
+                $sheet->getStyle("{$amtDcCol}{$rowNum}")->getFill()
+                      ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('538DD5');
+                $sheet->getStyle("{$amtLcCol}{$rowNum}")->getFill()
+                      ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('538DD5');
             }
 
-            // Account-cell color mapping
             $accountFill = '';
             switch ($styleTag) {
                 case 'salary':
                     $accountFill = '92D050';
                     if (trim((string)($row['cost_center'] ?? '')) !== '') {
-                        $sheet->getStyle("{$costCenterCol}{$rowNum}")
-                            ->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('92D050');
+                        $sheet->getStyle("{$costCenterCol}{$rowNum}")->getFill()
+                              ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('92D050');
                     }
                     if (trim((string)($row['profit_center'] ?? '')) !== '') {
-                        $sheet->getStyle("{$profitCtrCol}{$rowNum}")
-                            ->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('92D050');
+                        $sheet->getStyle("{$profitCtrCol}{$rowNum}")->getFill()
+                              ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('92D050');
                     }
                     break;
-                case 'salary_ot':
-                    $accountFill = '00B050';
-                    break;
-                case 'sss_er':
-                    $accountFill = 'FF9800';
-                    break;
-                case 'phic_er':
-                    $accountFill = 'E26B0A';
-                    break;
-                case 'hdmf_er':
-                    $accountFill = '974706';
-                    break;
-                case 'premium':
-                    $accountFill = '538DD5';
-                    break;
-                case 'wtax':
-                    $accountFill = 'FF0000';
-                    break;
-                case 'loan_deduction':
-                    $accountFill = 'FF00FF';
-                    break;
-                case 'tendo_pay':
-                    $accountFill = 'FCD5B4';
-                    break;
-                case 'customer_vendor':
-                    $accountFill = '000000';
-                    break;
-                case 'bdo_total':
-                    $accountFill = 'FFC000';
-                    break;
+                case 'salary_ot':     $accountFill = '00B050'; break;
+                case 'sss_er':        $accountFill = 'FF9800'; break;
+                case 'phic_er':       $accountFill = 'E26B0A'; break;
+                case 'hdmf_er':       $accountFill = '974706'; break;
+                case 'premium':       $accountFill = '538DD5'; break;
+                case 'wtax':          $accountFill = 'FF0000'; break;
+                case 'loan_deduction':$accountFill = 'FF00FF'; break;
+                case 'tendo_pay':     $accountFill = 'FCD5B4'; break;
+                case 'customer_vendor':$accountFill = '000000'; break;
+                case 'bdo_total':     $accountFill = 'FFC000'; break;
             }
 
             if ($accountFill !== '') {
-                $sheet->getStyle("{$accountCol}{$rowNum}")
-                    ->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB($accountFill);
+                $sheet->getStyle("{$accountCol}{$rowNum}")->getFill()
+                      ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB($accountFill);
                 if ($accountFill === '000000') {
-                    $sheet->getStyle("{$accountCol}{$rowNum}")
-                        ->getFont()->getColor()->setRGB('FFFFFF');
+                    $sheet->getStyle("{$accountCol}{$rowNum}")->getFont()->getColor()->setRGB('FFFFFF');
                 }
             }
         }
 
+        // ── Alignment ─────────────────────────────────────────────────────────
         $lastDataRow = count($rows) + 1;
         if ($lastDataRow >= 2) {
-            $centerKeys = ['doc_date', 'posting_date', 'doc_type', 'period', 'co_code', 'account_type', 'spgl_indicator'];
+            $centerKeys = ['doc_date','posting_date','doc_type','period','co_code','account_type','spgl_indicator'];
             foreach ($centerKeys as $key) {
                 $col = Coordinate::stringFromColumnIndex(array_search($key, self::EXPORT_KEYS, true) + 1);
                 $sheet->getStyle("{$col}2:{$col}{$lastDataRow}")
-                    ->getAlignment()->setHorizontal('center')->setVertical('center');
+                      ->getAlignment()->setHorizontal('center')->setVertical('center');
             }
         }
 
-        // Compact fixed widths (no autosize)
+        // ── Column widths ─────────────────────────────────────────────────────
         $widthMap = [
-            'counter' => 8,
-            'doc_date' => 10,
-            'posting_date' => 10,
-            'doc_type' => 5,
-            'period' => 5,
-            'co_code' => 6,
-            'currency' => 6,
-            'reference' => 16,
-            'doc_header_text' => 14,
-            'account_type' => 5,
-            'account' => 12,
-            'spgl_indicator' => 5,
-            'amount_in_dc' => 12,
-            'tax_code' => 3,
-            'payment_terms' => 3,
-            'baseline_date' => 3,
-            'value_date' => 3,
-            'payment_method' => 3,
-            'cost_center' => 12,
-            'profit_center' => 10,
-            'assignment' => 16,
-            'text' => 38,
-            'reference_key_1' => 3,
-            'reference_key_2' => 3,
-            'reference_key_3' => 12,
-            'base_uom' => 3,
-            'quantity' => 3,
-            'amount_in_lc' => 12,
+            'counter' => 8, 'doc_date' => 10, 'posting_date' => 10, 'doc_type' => 5,
+            'period' => 5, 'co_code' => 6, 'currency' => 6, 'reference' => 16,
+            'doc_header_text' => 14, 'account_type' => 5, 'account' => 12,
+            'spgl_indicator' => 5, 'amount_in_dc' => 12, 'tax_code' => 3,
+            'payment_terms' => 3, 'baseline_date' => 3, 'value_date' => 3,
+            'payment_method' => 3, 'cost_center' => 12, 'profit_center' => 10,
+            'assignment' => 16, 'text' => 38, 'reference_key_1' => 3,
+            'reference_key_2' => 3, 'reference_key_3' => 12,
+            'base_uom' => 3, 'quantity' => 3, 'amount_in_lc' => 12,
         ];
 
         foreach (self::EXPORT_KEYS as $ci => $key) {
@@ -392,13 +492,69 @@ class PayrollReport extends Database
         }
 
         $sheet->freezePane('A2');
+    }
 
-        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        header("Content-Disposition: attachment; filename=\"{$filename}.xlsx\"");
-        header('Cache-Control: max-age=0');
+    // ── Protected hook methods (overridable by subclasses like Accrual) ──────
 
-        (new Xlsx($spreadsheet))->save('php://output');
-        exit;
+    /**
+     * Build the base document-header row for a summary.
+     * Subclasses should override getDocType / buildReference / getDocHeaderText
+     * to customise the output without duplicating date/counter logic.
+     */
+    protected function buildRow(array $summary, PDO $conn): array
+    {
+        $monthPeriod    = strtoupper(trim((string)($summary['month_period']           ?? '')));
+        $periodCover    = strtoupper(trim((string)($summary['period_cover']           ?? '')));
+        $classRaw       = strtoupper(trim((string)($summary['payroll_classification'] ?? '')));
+        $classification = $this->expandClassification($classRaw);
+        $companyCodeId  = (int)($summary['company_code_id'] ?? 0);
+        $companyCode    = trim((string)($summary['company_code'] ?? ''));
+
+        $is1st    = $this->is1stPeriod($monthPeriod);
+        $monthNum = $this->extractMonthNumber($monthPeriod . ' ' . $periodCover);
+        $year     = $this->extractYear($periodCover . ' ' . $monthPeriod);
+        $day      = $is1st ? 15 : 30;
+        $docDate  = sprintf('%02d/%02d/%04d', $monthNum > 0 ? $monthNum : 1, $day, $year);
+        $counter  = $this->resolveCounter($companyCodeId, $is1st, $classification, $conn);
+
+        $row = $this->blankRow();
+        $row['counter']         = $counter;
+        $row['doc_date']        = $docDate;
+        $row['posting_date']    = $docDate;
+        $row['doc_type']        = $this->getDocType();
+        $row['period']          = $monthNum > 0 ? (string)$monthNum : '';
+        $row['co_code']         = $companyCode;
+        $row['currency']        = 'PHP';
+        $row['reference']       = $this->buildReference($is1st, $monthNum, $year);
+        $row['doc_header_text'] = $this->getDocHeaderText($classification);
+        return $row;
+    }
+
+    protected function getDocType(): string
+    {
+        return 'AB';
+    }
+
+    protected function buildReference(bool $is1st, int $monthNum, int $year): string
+    {
+        return $is1st ? 'PAYROLL 1ST HALF' : 'PAYROLL 2ND HALF';
+    }
+
+    protected function getDocHeaderText(string $classification): string
+    {
+        return 'PAYROLL ' . $classification;
+    }
+
+    /**
+     * Format a month number + year into a short reference string.
+     * e.g. (11, 2025) → "NOV-2025"
+     */
+    protected function formatMonthYearReference(int $monthNum, int $year): string
+    {
+        $months = ['', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+                       'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+        $mon = ($monthNum >= 1 && $monthNum <= 12) ? $months[$monthNum] : 'UNK';
+        return "{$mon}-{$year}";
     }
 
     // ── Private: main line-item builder ──────────────────────────────────────
@@ -805,9 +961,16 @@ class PayrollReport extends Database
         $stmt = $conn->prepare(
             "SELECT pd.*,
                     vcc.cost_center,
-                    vcc.department
+                    COALESCE(
+                        NULLIF(TRIM(vcc.department), ''),
+                        apd.department,
+                        NULLIF(TRIM(pd.department_name), ''),
+                        ''
+                    ) AS department
                FROM tbl_payroll_details pd
-               LEFT JOIN vw_cost_center_details vcc ON vcc.cc_id = pd.cc_id
+               LEFT JOIN vw_cost_center vcc ON vcc.cc_id = pd.cc_id
+               LEFT JOIN tbl_department pd_dep ON pd_dep.department_id = pd.department_id
+               LEFT JOIN db_appraisal.tbl_department apd ON apd.id = pd_dep.central_dept_id
               WHERE pd.summary_id = :sid
               ORDER BY pd.detail_id ASC"
         );

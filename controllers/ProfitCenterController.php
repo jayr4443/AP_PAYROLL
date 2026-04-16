@@ -2,17 +2,22 @@
 require_once 'core/Response.php';
 require_once 'models/ProfitCenter.php';
 require_once 'models/AuditLogs.php';
+require_once 'models/Notification.php';
 
 class ProfitCenterController
 {
     private $profitCenter;
     private $auditLogs;
+    private Notification $notif;
 
     public function __construct()
     {
         $this->profitCenter = new ProfitCenter();
-        $this->auditLogs = new AuditLogs();
+        $this->auditLogs    = new AuditLogs();
+        $this->notif        = new Notification();
     }
+
+    private function actorEmpId(): int { return (int)($_SESSION['user']['employee_id'] ?? 0); }
 
     public function getAll($post)
     {
@@ -90,6 +95,10 @@ class ProfitCenterController
             "Added profit center {$data['center_code']} - {$data['center_description']}"
         );
 
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_added', 'Profit Center Added',
+            "You added profit center {$data['center_code']} — {$data['center_description']}.");
+
         Response::success("Profit center added successfully.");
     }
 
@@ -116,6 +125,12 @@ class ProfitCenterController
                 "tbl_profit_center",
                 null,
                 "Added {$result['saved']} profit center row(s)"
+            );
+            $n = (int)$result['saved'];
+            $this->notif->notifyPrivilegedActor(
+                $this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+                'record_added', 'Profit Center Added',
+                'You added ' . $n . ' profit center' . ($n === 1 ? '' : 's') . '.'
             );
         }
 
@@ -166,6 +181,10 @@ class ProfitCenterController
             $data['center_id'],
             "Updated profit center {$data['center_code']} - {$data['center_description']}"
         );
+
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_updated', 'Profit Center Updated',
+            "You updated profit center {$data['center_code']} — {$data['center_description']}.");
 
         Response::success("Profit center updated successfully.");
     }

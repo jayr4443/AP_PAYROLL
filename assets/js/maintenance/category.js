@@ -562,63 +562,70 @@ $(document).ready(function () {
             return;
         }
 
-        if (!isEdit && categoryList.length > 1) {
-            const rows = categoryList.map(function (name, idx) {
-                return {
-                    rowNo: idx + 1,
-                    category_name: name,
-                    category_status: 1
-                };
-            });
+        const _isEdit       = isEdit;
+        const _categoryList = categoryList;
+        const _categoryId   = categoryId;
+        const _catStatus    = $('#categoryStatus').val() || '1';
 
-            $.ajax({
-                url: '../../index.php?controller=category&action=bulkInsert',
-                method: 'POST',
-                data: { rows: JSON.stringify(rows) }
-            }).done(function (response) {
-                const res = parseJsonResponse(response);
-                if (res.status === 'success') {
-                    const saved = Number(res?.data?.saved || 0);
-                    const failed = Array.isArray(res?.data?.failed) ? res.data.failed.length : 0;
-                    showToast('success', 'Bulk category save complete. Saved: ' + saved + ', Failed: ' + failed + '.');
-                    loadCategoryDataTable();
-                    if (categoryItemTable) categoryItemTable.ajax.reload(null, false);
-                    $('#categoryModal').modal('hide');
-                    resetCategoryForm();
-                    initCategorySelect();
-                } else {
-                    showToast('error', res.message || 'Failed to bulk save categories.');
+        const $catModal = $('#categoryModal');
+        $catModal.removeClass('fade');
+        $catModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       _isEdit ? 'Update Category' : 'Save Category',
+                message:     _isEdit
+                    ? 'Are you sure you want to update this category?'
+                    : 'Are you sure you want to save ' + _categoryList.length + ' category entry(s)?',
+                confirmText: _isEdit ? 'Yes, Update' : 'Yes, Save',
+                onConfirm: function () {
+                    if (!_isEdit && _categoryList.length > 1) {
+                        const rows = _categoryList.map(function (name, idx) {
+                            return { rowNo: idx + 1, category_name: name, category_status: 1 };
+                        });
+                        $.ajax({
+                            url: '../../index.php?controller=category&action=bulkInsert',
+                            method: 'POST',
+                            data: { rows: JSON.stringify(rows) }
+                        }).done(function (response) {
+                            const res = parseJsonResponse(response);
+                            if (res.status === 'success') {
+                                const saved  = Number(res?.data?.saved || 0);
+                                const failed = Array.isArray(res?.data?.failed) ? res.data.failed.length : 0;
+                                showToast('success', 'Bulk category save complete. Saved: ' + saved + ', Failed: ' + failed + '.');
+                                loadCategoryDataTable();
+                                if (categoryItemTable) categoryItemTable.ajax.reload(null, false);
+                                resetCategoryForm();
+                                initCategorySelect();
+                            } else {
+                                showToast('error', res.message || 'Failed to bulk save categories.');
+                            }
+                        }).fail(function () {
+                            showToast('error', 'Failed to bulk save categories.');
+                        });
+                        return;
+                    }
+                    $.ajax({
+                        url: '../../index.php?controller=category&action=' + (_isEdit ? 'update' : 'insert'),
+                        method: 'POST',
+                        data: { id: _categoryId, category_name: _categoryList[0], category_status: _catStatus }
+                    }).done(function (response) {
+                        const res = parseJsonResponse(response);
+                        if (res.status === 'success') {
+                            showToast('success', res.message);
+                            loadCategoryDataTable();
+                            if (categoryItemTable) categoryItemTable.ajax.reload(null, false);
+                            resetCategoryForm();
+                            initCategorySelect();
+                        } else {
+                            showToast('error', res.message || 'Failed to save category.');
+                        }
+                    }).fail(function () {
+                        showToast('error', 'Failed to save category.');
+                    });
                 }
-            }).fail(function () {
-                showToast('error', 'Failed to bulk save categories.');
             });
-
-            return;
-        }
-
-        $.ajax({
-            url: '../../index.php?controller=category&action=' + (isEdit ? 'update' : 'insert'),
-            method: 'POST',
-            data: {
-                id: categoryId,
-                category_name: categoryList[0],
-                category_status: $('#categoryStatus').val() || '1'
-            }
-        }).done(function (response) {
-            const res = parseJsonResponse(response);
-            if (res.status === 'success') {
-                showToast('success', res.message);
-                loadCategoryDataTable();
-                if (categoryItemTable) categoryItemTable.ajax.reload(null, false);
-                $('#categoryModal').modal('hide');
-                resetCategoryForm();
-                initCategorySelect();
-            } else {
-                showToast('error', res.message || 'Failed to save category.');
-            }
-        }).fail(function () {
-            showToast('error', 'Failed to save category.');
         });
+        $catModal.modal('hide');
     });
 
     $('#toggleUncategorizedFilter').on('click', function () {
@@ -678,29 +685,40 @@ $(document).ready(function () {
             return;
         }
 
-        $.ajax({
-            url: '../../index.php?controller=category&action=bulkUpdateCategoryItems',
-            method: 'POST',
-            data: {
-                ids: Array.from(selectedItems),
-                category_id: categoryId,
-                cat_item_status: 'ACTIVE'
-            }
-        }).done(function (response) {
-            const res = parseJsonResponse(response);
-            if (res.status === 'success') {
-                showToast('success', 'Successfully assigned category to ' + Number(res?.data?.updated || 0) + ' account(s).');
-                $('#bulkCategoryItemModal').modal('hide');
-                $('#bulkCategoryItemForm')[0].reset();
-                selectedItems.clear();
-                if (categoryItemTable) categoryItemTable.ajax.reload(null, false);
-                updateUncategorizedCount();
-            } else {
-                showToast('error', res.message || 'Bulk assignment failed.');
-            }
-        }).fail(function () {
-            showToast('error', 'Bulk assignment failed.');
+        const _bulkCatId    = categoryId;
+        const _bulkSelected = Array.from(selectedItems);
+        const $bulkModal = $('#bulkCategoryItemModal');
+        $bulkModal.removeClass('fade');
+        $bulkModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Bulk Assign Category',
+                message:     'Are you sure you want to assign this category to ' + _bulkSelected.length + ' account(s)?',
+                confirmText: 'Yes, Assign',
+                confirmClass: 'btn-success',
+                onConfirm: function () {
+                    $.ajax({
+                        url: '../../index.php?controller=category&action=bulkUpdateCategoryItems',
+                        method: 'POST',
+                        data: { ids: _bulkSelected, category_id: _bulkCatId, cat_item_status: 'ACTIVE' }
+                    }).done(function (response) {
+                        const res = parseJsonResponse(response);
+                        if (res.status === 'success') {
+                            showToast('success', 'Successfully assigned category to ' + Number(res?.data?.updated || 0) + ' account(s).');
+                            $('#bulkCategoryItemForm')[0].reset();
+                            selectedItems.clear();
+                            if (categoryItemTable) categoryItemTable.ajax.reload(null, false);
+                            updateUncategorizedCount();
+                        } else {
+                            showToast('error', res.message || 'Bulk assignment failed.');
+                        }
+                    }).fail(function () {
+                        showToast('error', 'Bulk assignment failed.');
+                    });
+                }
+            });
         });
+        $bulkModal.modal('hide');
     });
 
     $(document).on('click', '#categoryItemTable .edit-btn', function () {
@@ -733,30 +751,42 @@ $(document).ready(function () {
             return;
         }
 
-        $.ajax({
-            url: '../../index.php?controller=category&action=updateCategoryItem',
-            method: 'POST',
-            data: {
-                id: $('#categoryItemId').val(),
-                account_id: accountId,
-                category_id: categoryId,
-                cat_item_status: $('#categoryItemStatus').val() || 'ACTIVE'
-            }
-        }).done(function (response) {
-            const res = parseJsonResponse(response);
-            if (res.status === 'success') {
-                showToast('success', res.message);
-                $('#categoryItemModal').modal('hide');
-                $('#categoryItemForm')[0].reset();
-                $('#categoryItemId').val('');
-                if (categoryItemTable) categoryItemTable.ajax.reload(null, false);
-                updateUncategorizedCount();
-            } else {
-                showToast('error', res.message || 'Failed to update category item.');
-            }
-        }).fail(function () {
-            showToast('error', 'Failed to update category item.');
+        const _itemId     = $('#categoryItemId').val();
+        const _accountId  = accountId;
+        const _categoryId = categoryId;
+        const _status     = $('#categoryItemStatus').val() || 'ACTIVE';
+
+        const $itemModal = $('#categoryItemModal');
+        $itemModal.removeClass('fade');
+        $itemModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Assign Category',
+                message:     'Are you sure you want to assign this category to the selected account?',
+                confirmText: 'Yes, Assign',
+                onConfirm: function () {
+                    $.ajax({
+                        url: '../../index.php?controller=category&action=updateCategoryItem',
+                        method: 'POST',
+                        data: { id: _itemId, account_id: _accountId, category_id: _categoryId, cat_item_status: _status }
+                    }).done(function (response) {
+                        const res = parseJsonResponse(response);
+                        if (res.status === 'success') {
+                            showToast('success', res.message);
+                            $('#categoryItemForm')[0].reset();
+                            $('#categoryItemId').val('');
+                            if (categoryItemTable) categoryItemTable.ajax.reload(null, false);
+                            updateUncategorizedCount();
+                        } else {
+                            showToast('error', res.message || 'Failed to update category item.');
+                        }
+                    }).fail(function () {
+                        showToast('error', 'Failed to update category item.');
+                    });
+                }
+            });
         });
+        $itemModal.modal('hide');
     });
 
     resetCategoryForm();

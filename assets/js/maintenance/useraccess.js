@@ -14,6 +14,38 @@ $(document).ready(function () {
             .replace(/"/g, '&quot;');
     }
 
+    function populateAccessLevels(done) {
+        $.ajax({
+            url: '../../index.php?controller=UserAccess&action=getRoles',
+            type: 'GET',
+            dataType: 'json'
+        })
+            .done(function (resp) {
+                const $sel = $('#uaAccessLevel');
+                const placeholder = $sel.find('option[value=""]').first().clone();
+                $sel.empty().append(placeholder.length ? placeholder : $('<option value="">-- Select Access Level --</option>'));
+                if (resp && resp.status === 'success' && Array.isArray(resp.data)) {
+                    resp.data.forEach(function (r) {
+                        if (r && r.role_id != null) {
+                            $sel.append(
+                                $('<option></option>').attr('value', String(r.role_id)).text(r.role_name || '')
+                            );
+                        }
+                    });
+                }
+                if (typeof done === 'function') {
+                    done();
+                }
+            })
+            .fail(function (xhr) {
+                console.error('getRoles:', xhr.responseText);
+                showToast('error', 'Failed to load access levels.');
+                if (typeof done === 'function') {
+                    done();
+                }
+            });
+    }
+
     function fullName(row) {
         return [row.firstname || '', row.middlename || '', row.lastname || '']
             .filter(Boolean)
@@ -93,12 +125,19 @@ $(document).ready(function () {
         $('#uaSelectedEmployeeCard').removeClass('d-none');
         $('#uaSearchResults').addClass('d-none');
 
-        // Use != null so that access_level 0 (Super Admin) is not treated as falsy
-        if (row.access_level != null && row.access_level !== '') {
-            $('#uaAccessLevel').val(String(row.access_level));
+        if (row.access_level !== undefined && row.access_level !== null && row.access_level !== '') {
+            if (typeof window.syncSelectValue === 'function') {
+                window.syncSelectValue($('#uaAccessLevel'), row.access_level);
+            } else {
+                $('#uaAccessLevel').val(String(row.access_level));
+            }
         }
         if (row.access_status != null) {
-            $('#uaAccessStatus').val(String(row.access_status));
+            if (typeof window.syncSelectValue === 'function') {
+                window.syncSelectValue($('#uaAccessStatus'), row.access_status);
+            } else {
+                $('#uaAccessStatus').val(String(row.access_status));
+            }
         }
     }
 
@@ -114,7 +153,7 @@ $(document).ready(function () {
         }
 
         rows.forEach(function (row) {
-            // access_level 0 (Super Admin) is valid but falsy — check explicitly
+            // Super Admin is role_id 1 — still check != null for "no level" rows
             const label = row.access_level_label && row.access_level != null && row.access_level !== ''
                 ? `Current: ${row.access_level_label}`
                 : 'No access assigned yet';
@@ -171,7 +210,7 @@ $(document).ready(function () {
                 { data: 'empid', render: function (val) { return escHtml(val || ''); } },
                 {
                     data: null,
-                    render: function (row) {
+                    render: function (data, type, row) {
                         return `<span class="fw-medium">${escHtml(fullName(row))}</span>`;
                     }
                 },
@@ -194,9 +233,9 @@ $(document).ready(function () {
                 {
                     data: null,
                     className: 'text-center',
-                    render: function (row) {
-                        rowCache.set(String(row.access_id), row);
-                        return `<button type="button" class="btn btn-sm btn-icon btn-outline-primary edit-user-access" data-id="${escHtml(row.access_id)}" title="Edit">
+                    render: function (data, type, row) {
+                        if (type !== 'display') return '';
+                        return `<button type="button" class="btn btn-sm btn-icon btn-outline-primary edit-user-access" title="Edit">
                             <i class="bx bx-edit-alt"></i>
                         </button>`;
                     }
@@ -205,7 +244,9 @@ $(document).ready(function () {
         });
     }
 
-    loadDataTable();
+    populateAccessLevels(function () {
+        loadDataTable();
+    });
 
     $('#userAccessStatusFilter').on('change', function () {
         if (userAccessTable) {
@@ -248,7 +289,8 @@ $(document).ready(function () {
     });
 
     $(document).on('click', '.edit-user-access', function () {
-        const row = rowCache.get(String($(this).data('id')));
+        const tr = $(this).closest('tr');
+        const row = userAccessTable.row(tr).data();
         if (!row) {
             showToast('error', 'Unable to load selected access record.');
             return;
@@ -257,13 +299,24 @@ $(document).ready(function () {
         userAccessOpeningForEdit = true;
         resetModal();
         selectEmployee(row);
-        if (row.access_level != null && row.access_level !== '') {
+        if (row.access_level !== undefined && row.access_level !== null && row.access_level !== '') {
             $('#uaAccessLevel').val(String(row.access_level));
         }
         $('#uaAccessStatus').val(String(row.access_status ?? '1'));
+
+        const $uaModal = $('#userAccessModal');
+        $uaModal.off('shown.bs.modal.syncUa').one('shown.bs.modal.syncUa', function () {
+            if (typeof window.syncSelectValue === 'function') {
+                if (row.access_level !== undefined && row.access_level !== null && row.access_level !== '') {
+                    window.syncSelectValue($('#uaAccessLevel'), row.access_level);
+                }
+                window.syncSelectValue($('#uaAccessStatus'), row.access_status ?? '1');
+            }
+        });
+
         $('#uaSearchSection').addClass('d-none');
         $('#userAccessModalTitle').text('Edit User Access');
-        $('#userAccessModal').modal('show');
+        $uaModal.modal('show');
     });
 
     $('#userAccessForm').on('submit', function (e) {
@@ -279,30 +332,43 @@ $(document).ready(function () {
             return;
         }
 
-        const $btn = $('#btnSaveUserAccess');
-        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
+        const $parentModal = $('#userAccessModal');
+        const serialized = $('#userAccessForm').serialize();
 
-        $.ajax({
-            url: '../../index.php?controller=UserAccess&action=save',
-            type: 'POST',
-            data: $('#userAccessForm').serialize(),
-            dataType: 'json'
-        }).done(function (resp) {
-            if (resp && resp.status === 'success') {
-                $('#userAccessModal').modal('hide');
-                if (userAccessTable) {
-                    userAccessTable.ajax.reload(null, false);
+        $parentModal.removeClass('fade');
+        $parentModal.off('hidden.bs.modal.confirm').one('hidden.bs.modal.confirm', function () {
+            $(this).addClass('fade');
+            showConfirm({
+                title:       'Save User Access',
+                message:     'Are you sure you want to save this access assignment?',
+                confirmText: 'Yes, Save',
+                onConfirm: function () {
+                    const $btn = $('#btnSaveUserAccess');
+                    $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
+
+                    $.ajax({
+                        url: '../../index.php?controller=UserAccess&action=save',
+                        type: 'POST',
+                        data: serialized,
+                        dataType: 'json'
+                    }).done(function (resp) {
+                        if (resp && resp.status === 'success') {
+                            if (userAccessTable) {
+                                userAccessTable.ajax.reload(null, false);
+                            }
+                            showToast('success', resp.message || 'User access saved successfully.');
+                            return;
+                        }
+                        showToast('error', (resp && resp.message) ? resp.message : 'Failed to save user access.');
+                    }).fail(function (xhr) {
+                        console.error('AJAX Error:', xhr.responseText);
+                        showToast('error', 'Failed to save user access.');
+                    }).always(function () {
+                        $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Save Access');
+                    });
                 }
-                showToast('success', resp.message || 'User access saved successfully.');
-                return;
-            }
-
-            showToast('error', (resp && resp.message) ? resp.message : 'Failed to save user access.');
-        }).fail(function (xhr) {
-            console.error('AJAX Error:', xhr.responseText);
-            showToast('error', 'Failed to save user access.');
-        }).always(function () {
-            $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Save Access');
+            });
         });
+        $parentModal.modal('hide');
     });
 });

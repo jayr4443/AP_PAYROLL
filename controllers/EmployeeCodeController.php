@@ -2,17 +2,22 @@
 require_once 'core/Response.php';
 require_once 'models/EmployeeCode.php';
 require_once 'models/AuditLogs.php';
+require_once 'models/Notification.php';
 
 class EmployeeCodeController
 {
     private $employeeCode;
     private $auditLogs;
+    private Notification $notif;
 
     public function __construct()
     {
         $this->employeeCode = new EmployeeCode();
-        $this->auditLogs = new AuditLogs();
+        $this->auditLogs    = new AuditLogs();
+        $this->notif        = new Notification();
     }
+
+    private function actorEmpId(): int { return (int)($_SESSION['user']['employee_id'] ?? 0); }
 
     public function getAll($post)
     {
@@ -64,6 +69,12 @@ class EmployeeCodeController
                 null,
                 "Added {$result['saved']} employee code row(s)"
             );
+            $n = (int)$result['saved'];
+            $this->notif->notifyPrivilegedActor(
+                $this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+                'record_added', 'Employee Code Added',
+                'You added ' . $n . ' employee code' . ($n === 1 ? '' : 's') . '.'
+            );
         }
 
         Response::json([
@@ -105,6 +116,14 @@ class EmployeeCodeController
             $data['ec_id'],
             "Updated employee code record #{$data['ec_id']}"
         );
+
+        $codeParts = [];
+        if (!empty($data['vendor_code']))   $codeParts[] = "vendor: {$data['vendor_code']}";
+        if (!empty($data['customer_code'])) $codeParts[] = "customer: {$data['customer_code']}";
+        $codeDesc = !empty($codeParts) ? ' (' . implode(', ', $codeParts) . ')' : '';
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_updated', 'Employee Code Updated',
+            "You updated employee code record #{$data['ec_id']}{$codeDesc}.");
 
         Response::success("Employee code updated successfully.");
     }

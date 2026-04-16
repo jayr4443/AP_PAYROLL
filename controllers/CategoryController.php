@@ -2,17 +2,22 @@
 require_once 'core/Response.php';
 require_once 'models/Category.php';
 require_once 'models/AuditLogs.php';
+require_once 'models/Notification.php';
 
 class CategoryController
 {
     private $category;
     private $auditLogs;
+    private Notification $notif;
 
     public function __construct()
     {
-        $this->category = new Category();
+        $this->category  = new Category();
         $this->auditLogs = new AuditLogs();
+        $this->notif     = new Notification();
     }
+
+    private function actorEmpId(): int { return (int)($_SESSION['user']['employee_id'] ?? 0); }
 
     public function getAll($post)
     {
@@ -86,6 +91,10 @@ class CategoryController
             "Added category: {$data['category_name']}"
         );
 
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_added', 'Category Added',
+            "You added category \"{$data['category_name']}\".");
+
         Response::success("Category added successfully.");
     }
 
@@ -113,6 +122,10 @@ class CategoryController
                 null,
                 "Added {$result['saved']} category row(s)"
             );
+            $n = (int)$result['saved'];
+            $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+                'record_added', 'Category Added',
+                'You added ' . $n . ' categor' . ($n === 1 ? 'y' : 'ies') . '.');
         }
 
         Response::json([
@@ -157,6 +170,10 @@ class CategoryController
             $data['category_id'],
             "Updated category {$data['category_name']}"
         );
+
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_updated', 'Category Updated',
+            "You updated category \"{$data['category_name']}\".");
 
         Response::success("Category updated successfully.");
     }

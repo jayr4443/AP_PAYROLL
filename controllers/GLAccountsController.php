@@ -2,17 +2,22 @@
 require_once 'core/Response.php';
 require_once 'models/GLAccounts.php';
 require_once 'models/AuditLogs.php';
+require_once 'models/Notification.php';
 
 class GLAccountsController
 {
     private $glAccounts;
     private $auditLogs;
+    private Notification $notif;
 
     public function __construct()
     {
         $this->glAccounts = new GLAccounts();
-        $this->auditLogs = new AuditLogs();
+        $this->auditLogs  = new AuditLogs();
+        $this->notif      = new Notification();
     }
+
+    private function actorEmpId(): int { return (int)($_SESSION['user']['employee_id'] ?? 0); }
 
     public function getAll($post)
     {
@@ -91,6 +96,10 @@ class GLAccountsController
             "Added GL account: {$data['account_number']} - {$data['account_name']}"
         );
 
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_added', 'GL Account Added',
+            "You added GL account {$data['account_number']} — {$data['account_name']}.");
+
         Response::success("GL account added successfully.");
     }
 
@@ -118,6 +127,12 @@ class GLAccountsController
                 "tbl_gl_accounts",
                 null,
                 "Added {$result['saved']} GL account row(s)"
+            );
+            $n = (int)$result['saved'];
+            $this->notif->notifyPrivilegedActor(
+                $this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+                'record_added', 'GL Account Added',
+                'You added ' . $n . ' GL account' . ($n === 1 ? '' : 's') . '.'
             );
         }
 
@@ -165,6 +180,10 @@ class GLAccountsController
             $data['account_id'],
             "Updated GL account {$data['account_number']} - {$data['account_name']}"
         );
+
+        $this->notif->notifyPrivilegedActor($this->actorEmpId(), $_SESSION['user']['access_level'] ?? null,
+            'record_updated', 'GL Account Updated',
+            "You updated GL account {$data['account_number']} — {$data['account_name']}.");
 
         Response::success("GL account updated successfully.");
     }

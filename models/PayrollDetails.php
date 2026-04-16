@@ -9,9 +9,16 @@ class PayrollDetails extends Database
         $stmt = $conn->prepare(
             "SELECT pd.*,
                     vw.cost_center,
-                    vw.department
+                    COALESCE(
+                        NULLIF(TRIM(vw.department), ''),
+                        apd.department,
+                        NULLIF(TRIM(pd.department_name), ''),
+                        ''
+                    ) AS department
                FROM tbl_payroll_details pd
-               LEFT JOIN vw_cost_center_details vw ON vw.cc_id = pd.cc_id
+               LEFT JOIN vw_cost_center vw ON vw.cc_id = pd.cc_id
+               LEFT JOIN tbl_department pd_dep ON pd_dep.department_id = pd.department_id
+               LEFT JOIN db_appraisal.tbl_department apd ON apd.id = pd_dep.central_dept_id
               WHERE pd.summary_id = :sid
               ORDER BY pd.detail_id ASC"
         );
