@@ -2,6 +2,7 @@
 require_once 'models/PayrollUpload.php';
 require_once 'models/Notification.php';
 require_once 'core/ReportMailer.php';
+require_once 'core/PayrollLinkToken.php';
 require_once 'core/Response.php';
 require_once 'core/AccessControl.php';
 
@@ -21,7 +22,7 @@ class PayrollUploadController
         $this->reportMailer  = new ReportMailer();
     }
 
-    // ── 1. Upload & parse ───────────────────────────────────────────────────
+    // -- 1. Upload & parse ---------------------------------------------------
     // Parses the Excel into PHP session. Returns only the header + file_id
     // (no large data array) to the frontend.
 
@@ -53,7 +54,7 @@ class PayrollUploadController
             // Parse sheet 1 (Payroll Register)
             $result = $this->payrollUpload->parseExcel($tmpPath);
 
-            // Parse sheet 2 (Deduction Register) — best-effort, don't fail upload
+            // Parse sheet 2 (Deduction Register) � best-effort, don't fail upload
             $deductResult = $this->payrollUpload->parseDeductionRegister($tmpPath);
         } finally {
             if (file_exists($tmpPath)) @unlink($tmpPath);
@@ -105,7 +106,7 @@ class PayrollUploadController
         Response::json($response);
     }
 
-    // ── 2. Server-side DataTable pagination ─────────────────────────────────
+    // -- 2. Server-side DataTable pagination ---------------------------------
     // Called by DataTables on every page/search/length change.
 
     public function getPagedData($post): void
@@ -152,7 +153,7 @@ class PayrollUploadController
         ]);
     }
 
-    // ── 2b. Deduction Register — server-side DataTable ─────────────────────
+    // -- 2b. Deduction Register � server-side DataTable ---------------------
     // Paginates per-employee deduction rows from session (sheet 2 data).
 
     public function getDeductionPagedData($post): void
@@ -190,7 +191,7 @@ class PayrollUploadController
         ]);
     }
 
-    // ── 3. Restore state on page load ───────────────────────────────────────
+    // -- 3. Restore state on page load ---------------------------------------
     // Returns the lightweight file list from session so the frontend can
     // rebuild the file selector without needing sessionStorage.
 
@@ -222,7 +223,7 @@ class PayrollUploadController
     }
 
     /**
-     * GET ?summary_ids=1,2,3 — metadata for saved payroll runs (notification deep-link).
+     * GET ?summary_ids=1,2,3 � metadata for saved payroll runs (notification deep-link).
      */
     public function getSubmittedSummariesMeta(): void
     {
@@ -275,7 +276,7 @@ class PayrollUploadController
         Response::json(['status' => 'success']);
     }
 
-    // ── 4. Remove a single file from session ────────────────────────────────
+    // -- 4. Remove a single file from session --------------------------------
 
     public function removeSessionFile($post): void
     {
@@ -292,7 +293,7 @@ class PayrollUploadController
         Response::json(['status' => 'success']);
     }
 
-    // ── 5. Submit for processing ────────────────────────────────────────────
+    // -- 5. Submit for processing --------------------------------------------
     // Reads each file's data from session and saves to DB.
 
     public function submitPayroll(): void
@@ -312,13 +313,15 @@ class PayrollUploadController
         // override_ids: list of file_ids the user confirmed to override duplicates for
         $overrideIds = array_flip((array)($payload['override_ids'] ?? []));
 
+        $stash = $_SESSION[self::SESSION_KEY] ?? [];
+
         foreach ($payload['file_ids'] as $fileId) {
-            if (!isset($_SESSION[self::SESSION_KEY][$fileId])) {
+            if (!isset($stash[$fileId])) {
                 $results[] = ['file_id' => $fileId, 'status' => 'error', 'message' => 'Not found in session.'];
                 continue;
             }
 
-            $entry      = $_SESSION[self::SESSION_KEY][$fileId];
+            $entry      = $stash[$fileId];
             $deductions = $entry['deductions'] ?? [];
             $override   = isset($overrideIds[$fileId]);
             $result     = $this->payrollUpload->saveSummaryAndDetails($entry['header'], $entry['data'], $deductions, $override);
@@ -336,11 +339,7 @@ class PayrollUploadController
         $allOk             = array_reduce($results, fn($c, $r) => $c && $r['status'] === 'success', true);
         $successfulResults = array_values(array_filter($results, fn($r) => ($r['status'] ?? '') === 'success'));
 
-        $mailResult = empty($successfulResults)
-            ? ['status' => 'skipped', 'message' => 'Email notification skipped: no successful uploads were submitted.']
-            : ['status' => 'success', 'message' => 'Notification is being sent to accounting.'];
-
-        // In-app bell: submitter opens Payroll Upload with a list of saved run(s)
+        // In-app bell: deep-link to Payroll Report so submitted run(s) open immediately (?summary_ids=)
         $sessionUser = $_SESSION['user'] ?? [];
         $actorEmpId  = (int)($sessionUser['employee_id'] ?? 0);
         if ($actorEmpId > 0 && !empty($successfulResults)) {
@@ -350,20 +349,13 @@ class PayrollUploadController
             )));
             $fileCount = count($successfulResults);
             if (!empty($summaryIds)) {
-                $fnBySid = [];
-                foreach ($successfulResults as $r) {
-                    $sid = (int)($r['summary_id'] ?? 0);
-                    if ($sid <= 0 || isset($fnBySid[$sid])) {
-                        continue;
-                    }
-                    $fnBySid[$sid] = (string)($r['filename'] ?? '');
-                }
-                $filenamesOrdered = array_map(static fn ($sid) => $fnBySid[$sid] ?? '', $summaryIds);
-                $fnJson           = json_encode(array_values($filenamesOrdered), JSON_UNESCAPED_UNICODE);
-
                 $notif = new Notification();
-                $url   = 'index.php?controller=payrollupload&summary_ids=' . implode(',', $summaryIds)
-                    . '&fn=' . rawurlencode((string)$fnJson);
+                try {
+                    $plt = PayrollLinkToken::createForSummaryIds($summaryIds);
+                    $url = 'index.php?controller=payrollreport&plt=' . rawurlencode($plt);
+                } catch (Throwable $e) {
+                    $url = 'index.php?controller=payrollreport&summary_ids=' . implode(',', $summaryIds);
+                }
                 $msgText = $fileCount === 1
                     ? 'You have submitted 1 file. It is in the system.'
                     : 'You have submitted ' . $fileCount . ' files. They are in the system.';
@@ -382,29 +374,15 @@ class PayrollUploadController
             }
         }
 
-        // ── Respond to the browser first, send email afterwards ─────────────────
-        $json = json_encode([
+        $mailResult = empty($successfulResults)
+            ? ['status' => 'skipped', 'message' => 'Email notification skipped: no successful uploads were submitted.']
+            : $this->reportMailer->sendUploadSubmittedNotification($sessionUser, $successfulResults);
+
+        Response::json([
             'status'  => $allOk ? 'success' : 'partial',
             'results' => $results,
             'mail'    => $mailResult,
         ]);
-
-        ignore_user_abort(true);
-        session_write_close();
-
-        header('Content-Type: application/json; charset=utf-8');
-        header('Content-Length: ' . strlen($json));
-        header('Connection: close');
-
-        ob_start();
-        echo $json;
-        ob_end_flush();
-        flush();
-
-        // ── Email is sent here — browser already has the response ────────────────
-        if (!empty($successfulResults)) {
-            $this->reportMailer->sendUploadSubmittedNotification($sessionUser, $successfulResults);
-        }
     }
 
     public function sendTestNotification($post): void

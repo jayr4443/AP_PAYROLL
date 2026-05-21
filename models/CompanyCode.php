@@ -266,5 +266,20 @@ class CompanyCode extends Database
             return false;
         }
     }
+
+    /** Rows for fuzzy company-name checks (small table; load in PHP). */
+    public function getAllForSimilarity(): array
+    {
+        try {
+            $conn = $this->connect();
+            $stmt = $conn->query(
+                'SELECT code_id, company_code, company_name FROM tbl_company_code'
+            );
+            return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (PDOException $e) {
+            error_log('[CompanyCode::getAllForSimilarity] ' . $e->getMessage());
+            return [];
+        }
+    }
 }
 ?>

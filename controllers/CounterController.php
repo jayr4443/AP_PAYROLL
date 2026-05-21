@@ -1,5 +1,6 @@
 <?php
 require_once 'core/Response.php';
+require_once 'core/MaintenanceSimilarity.php';
 require_once 'models/Counter.php';
 require_once 'models/AuditLogs.php';
 require_once 'models/Notification.php';
@@ -63,6 +64,49 @@ class CounterController
         return in_array($raw, ['1', 'ACTIVE'], true) ? 1 : 0;
     }
 
+    private function wantsConfirmSimilar(array $post): bool
+    {
+        $v = $post['confirm_similar'] ?? '';
+        return in_array(strtolower(trim((string)$v)), ['1', 'true', 'yes'], true);
+    }
+
+    /**
+     * Counter codes must be unique per company (batch + database) before any name-similarity prompt.
+     *
+     * @param list<array<string,mixed>> $rows
+     */
+    private function validateCounterBulkCodes(array $rows): ?string
+    {
+        $seenKey = [];
+        foreach ($rows as $idx => $row) {
+            $code = trim((string)($row['counter_code'] ?? ''));
+            $cid  = (int)($row['company_code_id'] ?? 0);
+            if ($code === '' || $cid <= 0) {
+                continue;
+            }
+            $norm = strtoupper(str_replace(['.', ' ', '-', '_'], '', $code));
+            $key  = $cid . '|' . $norm;
+            $rowNo = (int)($row['rowNo'] ?? ($idx + 1));
+            if (isset($seenKey[$key])) {
+                return 'Duplicate counter code in this batch for the same company (rows '
+                    . $seenKey[$key] . ' and ' . $rowNo . '): ' . $code;
+            }
+            $seenKey[$key] = $rowNo;
+        }
+        foreach ($rows as $idx => $row) {
+            $code = trim((string)($row['counter_code'] ?? ''));
+            $cid  = (int)($row['company_code_id'] ?? 0);
+            if ($code === '' || $cid <= 0) {
+                continue;
+            }
+            if ($this->counter->isDuplicateCounterCode($code, $cid)) {
+                $rowNo = (int)($row['rowNo'] ?? ($idx + 1));
+                return 'Counter code already exists for this company (row ' . $rowNo . '): ' . $code;
+            }
+        }
+        return null;
+    }
+
     public function getCompanyCodes($post = [])
     {
         $result = $this->counter->getCompanyCodes();
@@ -93,8 +137,26 @@ class CounterController
             Response::error("Counter code, name, and company code are required.");
         }
 
-        if ($this->counter->isDuplicate($data['counter_code'], $data['counter_name'], $data['company_code_id'])) {
-            Response::error("This counter code and name already exists.");
+        if ($this->counter->isDuplicateCounterCode($data['counter_code'], $data['company_code_id'])) {
+            Response::error("This counter code already exists for the selected company.");
+        }
+
+        if (!$this->wantsConfirmSimilar($post)) {
+            $ref = $this->counter->listCounterNamesForCompany($data['company_code_id']);
+            $sim = MaintenanceSimilarity::findSimilarNames(
+                $data['counter_name'],
+                $ref,
+                'counter_id',
+                'counter_name',
+                null
+            );
+            if (!empty($sim)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'A similar counter name already exists for this company. Save anyway?',
+                    'data'    => ['type' => 'similar_counter_name', 'matches' => $sim],
+                ]);
+            }
         }
 
         $result = $this->counter ->insert($data);
@@ -131,6 +193,44 @@ class CounterController
 
         if (!is_array($rows) || count($rows) === 0) {
             Response::error("No rows to save.");
+        }
+
+        $codeErr = $this->validateCounterBulkCodes($rows);
+        if ($codeErr !== null) {
+            Response::error($codeErr);
+        }
+
+        if (!$this->wantsConfirmSimilar($post)) {
+            $warn = [];
+            foreach ($rows as $idx => $row) {
+                $name = trim((string)($row['counter_name'] ?? ''));
+                $cid  = (int)($row['company_code_id'] ?? 0);
+                if ($name === '' || $cid <= 0) {
+                    continue;
+                }
+                $ref = $this->counter->listCounterNamesForCompany($cid);
+                $sim = MaintenanceSimilarity::findSimilarNames(
+                    $name,
+                    $ref,
+                    'counter_id',
+                    'counter_name',
+                    null
+                );
+                if (!empty($sim)) {
+                    $warn[] = [
+                        'rowNo'   => (int)($row['rowNo'] ?? ($idx + 1)),
+                        'name'    => $name,
+                        'matches' => $sim,
+                    ];
+                }
+            }
+            if (!empty($warn)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'One or more rows have a similar counter name to an existing record. Save anyway?',
+                    'data'    => ['type' => 'similar_counter_name', 'rows' => $warn],
+                ]);
+            }
         }
 
         $result = $this->counter->bulkInsert($rows);
@@ -182,13 +282,30 @@ class CounterController
             Response::error("Counter code, name, and company code are required.");
         }
 
-        if ($this->counter->isDuplicate(
+        if ($this->counter->isDuplicateCounterCode(
             $data['counter_code'],
-            $data['counter_name'],
             $data['company_code_id'],
             $data['counter_id']
         )) {
-            Response::error("This counter code and name already exists.");
+            Response::error("This counter code already exists for the selected company.");
+        }
+
+        if (!$this->wantsConfirmSimilar($post)) {
+            $ref = $this->counter->listCounterNamesForCompany($data['company_code_id']);
+            $sim = MaintenanceSimilarity::findSimilarNames(
+                $data['counter_name'],
+                $ref,
+                'counter_id',
+                'counter_name',
+                $data['counter_id']
+            );
+            if (!empty($sim)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'A similar counter name already exists for this company. Save anyway?',
+                    'data'    => ['type' => 'similar_counter_name', 'matches' => $sim],
+                ]);
+            }
         }
 
         $result = $this->counter->update($data);

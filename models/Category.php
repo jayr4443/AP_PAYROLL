@@ -225,6 +225,76 @@ class Category extends Database
         }
     }
 
+    /** @return list<array{category_id:int,category_name:string}> */
+    public function listAllForSimilarity(): array
+    {
+        try {
+            $conn = $this->connect();
+            $stmt = $conn->query('SELECT category_id, category_name FROM tbl_category');
+            return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (PDOException $e) {
+            error_log('[Category::listAllForSimilarity] ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Latest category assignment for a GL account (active items only).
+     *
+     * @return array{category_id:int,category_name:string,cat_item_id:int}|null
+     */
+    public function getLatestCategoryByAccount(int $accountId): ?array
+    {
+        try {
+            $conn = $this->connect();
+            $sql  = "SELECT ci.cat_item_id, ci.category_id, c.category_name
+                     FROM tbl_category_items ci
+                     LEFT JOIN tbl_category c ON c.category_id = ci.category_id
+                     WHERE ci.account_id = ? AND ci.cat_item_status = 1
+                     ORDER BY ci.cat_item_id DESC
+                     LIMIT 1";
+            $stmt = $conn->prepare($sql);
+            $stmt->execute([(int)$accountId]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$row || empty($row['category_id'])) {
+                return null;
+            }
+            return [
+                'cat_item_id'   => (int)$row['cat_item_id'],
+                'category_id'   => (int)$row['category_id'],
+                'category_name' => (string)($row['category_name'] ?? ''),
+            ];
+        } catch (PDOException $e) {
+            error_log('[Category::getLatestCategoryByAccount] ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Accounts in the list that already have a different active category than $newCategoryId.
+     *
+     * @return list<array{account_id:int,category_id:int,category_name:string}>
+     */
+    public function findAccountsToReassign(array $accountIds, int $newCategoryId): array
+    {
+        $out = [];
+        foreach ($accountIds as $aid) {
+            $aid = (int)$aid;
+            if ($aid <= 0) {
+                continue;
+            }
+            $cur = $this->getLatestCategoryByAccount($aid);
+            if ($cur !== null && (int)$cur['category_id'] !== (int)$newCategoryId) {
+                $out[] = [
+                    'account_id'    => $aid,
+                    'category_id'   => (int)$cur['category_id'],
+                    'category_name' => $cur['category_name'],
+                ];
+            }
+        }
+        return $out;
+    }
+
     public function getAllCategoryItems($start, $length, $search = '', $showOnlyUncategorized = false)
     {
         try {

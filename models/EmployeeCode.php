@@ -309,5 +309,72 @@ class EmployeeCode extends Database
             return false;
         }
     }
+
+    /**
+     * Other active employee-code rows using the same vendor or customer code.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function findSharedCodeConflicts(string $vendorCode, string $customerCode, ?int $excludeEcId): array
+    {
+        $vendorCode   = trim($vendorCode);
+        $customerCode = trim($customerCode);
+        if ($vendorCode === '' && $customerCode === '') {
+            return [];
+        }
+        try {
+            $conn  = $this->connect();
+            $parts = [];
+            $params = [];
+            if ($vendorCode !== '') {
+                $parts[] = '(TRIM(ec.vendor_code) <> \'\' AND UPPER(TRIM(ec.vendor_code)) = UPPER(?))';
+                $params[] = $vendorCode;
+            }
+            if ($customerCode !== '') {
+                $parts[] = '(TRIM(ec.customer_code) <> \'\' AND UPPER(TRIM(ec.customer_code)) = UPPER(?))';
+                $params[] = $customerCode;
+            }
+            if (empty($parts)) {
+                return [];
+            }
+            $sql = 'SELECT ec.ec_id, ec.vendor_code, ec.customer_code, e.empid, e.firstname, e.middlename, e.lastname
+                    FROM tbl_employee_codes ec
+                    INNER JOIN db_appraisal.tbl_employeelist e ON e.id = ec.employee_id
+                    WHERE ec.ec_status = 1 AND (' . implode(' OR ', $parts) . ')';
+            if ($excludeEcId !== null) {
+                $sql .= ' AND ec.ec_id <> ?';
+                $params[] = (int)$excludeEcId;
+            }
+            $stmt = $conn->prepare($sql);
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $out  = [];
+            foreach ($rows as $r) {
+                $name = trim(
+                    ($r['firstname'] ?? '')
+                    . ' ' . ($r['middlename'] ?? '')
+                    . ' ' . ($r['lastname'] ?? '')
+                );
+                $field = '';
+                if ($vendorCode !== '' && strcasecmp(trim((string)($r['vendor_code'] ?? '')), $vendorCode) === 0) {
+                    $field = 'vendor_code';
+                } elseif ($customerCode !== '' && strcasecmp(trim((string)($r['customer_code'] ?? '')), $customerCode) === 0) {
+                    $field = 'customer_code';
+                }
+                $out[] = [
+                    'ec_id'           => (int)$r['ec_id'],
+                    'empid'           => (string)($r['empid'] ?? ''),
+                    'employee_label'  => trim(($r['empid'] ?? '') . ' — ' . $name),
+                    'vendor_code'     => (string)($r['vendor_code'] ?? ''),
+                    'customer_code'   => (string)($r['customer_code'] ?? ''),
+                    'matched_field'   => $field,
+                ];
+            }
+            return $out;
+        } catch (PDOException $e) {
+            error_log('[EmployeeCode::findSharedCodeConflicts] ' . $e->getMessage());
+            return [];
+        }
+    }
 }
 ?>

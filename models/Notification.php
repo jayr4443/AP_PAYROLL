@@ -116,5 +116,20 @@ class Notification extends Database
         $stmt = $this->connect()->prepare($sql);
         return $stmt->execute([$empId]);
     }
+
+    /** Delete one notification if it belongs to the user. */
+    public function deleteForUser(int $notificationId, int $empId): bool
+    {
+        if ($notificationId <= 0 || $empId <= 0) {
+            return false;
+        }
+        $sql  = "DELETE FROM tbl_notifications
+                 WHERE notification_id = ? AND recipient_employee_id = ?";
+        $stmt = $this->connect()->prepare($sql);
+        if (!$stmt->execute([$notificationId, $empId])) {
+            return false;
+        }
+        return $stmt->rowCount() > 0;
+    }
 }
 ?>

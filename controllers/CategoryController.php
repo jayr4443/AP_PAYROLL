@@ -1,5 +1,6 @@
 <?php
 require_once 'core/Response.php';
+require_once 'core/MaintenanceSimilarity.php';
 require_once 'models/Category.php';
 require_once 'models/AuditLogs.php';
 require_once 'models/Notification.php';
@@ -63,6 +64,18 @@ class CategoryController
         return in_array($raw, ['1', 'ACTIVE'], true) ? 1 : 0;
     }
 
+    private function wantsConfirmSimilar(array $post): bool
+    {
+        $v = $post['confirm_similar'] ?? '';
+        return in_array(strtolower(trim((string)$v)), ['1', 'true', 'yes'], true);
+    }
+
+    private function wantsConfirmReassign(array $post): bool
+    {
+        $v = $post['confirm_reassign_category'] ?? '';
+        return in_array(strtolower(trim((string)$v)), ['1', 'true', 'yes'], true);
+    }
+
     public function insert($post)
     {
         $data = [
@@ -76,6 +89,24 @@ class CategoryController
 
         if ($this->category->isDuplicate($data['category_name'])) {
             Response::error("Category name already exists.");
+        }
+
+        if (!$this->wantsConfirmSimilar($post)) {
+            $ref = $this->category->listAllForSimilarity();
+            $sim = MaintenanceSimilarity::findSimilarNames(
+                $data['category_name'],
+                $ref,
+                'category_id',
+                'category_name',
+                null
+            );
+            if (!empty($sim)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'A similar category name already exists. Save anyway?',
+                    'data'    => ['type' => 'similar_category_name', 'matches' => $sim],
+                ]);
+            }
         }
 
         $result = $this->category->insert($data);
@@ -108,6 +139,41 @@ class CategoryController
 
         if (!is_array($rows) || count($rows) === 0) {
             Response::error("No rows to save.");
+        }
+
+        if (!$this->wantsConfirmSimilar($post)) {
+            $ref  = $this->category->listAllForSimilarity();
+            $warn = [];
+            foreach ($rows as $idx => $row) {
+                $name = trim((string)($row['category_name'] ?? ''));
+                if ($name === '') {
+                    continue;
+                }
+                if ($this->category->isDuplicate($name)) {
+                    continue;
+                }
+                $sim = MaintenanceSimilarity::findSimilarNames(
+                    $name,
+                    $ref,
+                    'category_id',
+                    'category_name',
+                    null
+                );
+                if (!empty($sim)) {
+                    $warn[] = [
+                        'rowNo'   => (int)($row['rowNo'] ?? ($idx + 1)),
+                        'name'    => $name,
+                        'matches' => $sim,
+                    ];
+                }
+            }
+            if (!empty($warn)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'One or more rows have a similar category name to an existing record. Save anyway?',
+                    'data'    => ['type' => 'similar_category_name', 'rows' => $warn],
+                ]);
+            }
         }
 
         $result = $this->category->bulkInsert($rows);
@@ -156,6 +222,24 @@ class CategoryController
             $data['category_id']
         )) {
             Response::error("Category name already exists.");
+        }
+
+        if (!$this->wantsConfirmSimilar($post)) {
+            $ref = $this->category->listAllForSimilarity();
+            $sim = MaintenanceSimilarity::findSimilarNames(
+                $data['category_name'],
+                $ref,
+                'category_id',
+                'category_name',
+                $data['category_id']
+            );
+            if (!empty($sim)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'A similar category name already exists. Save anyway?',
+                    'data'    => ['type' => 'similar_category_name', 'matches' => $sim],
+                ]);
+            }
         }
 
         $result = $this->category->update($data);
@@ -219,6 +303,24 @@ class CategoryController
             Response::error("Category is required.");
         }
 
+        if (!$this->wantsConfirmReassign($post)) {
+            $cur = $this->category->getLatestCategoryByAccount($accountId);
+            if ($cur !== null
+                && (int)$cur['category_id'] > 0
+                && (int)$cur['category_id'] !== $categoryId
+            ) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'This account is already assigned to category "' . $cur['category_name'] . '". Change assignment to the selected category?',
+                    'data'    => [
+                        'type'             => 'reassign_category',
+                        'previous_id'      => (int)$cur['category_id'],
+                        'previous_name'    => $cur['category_name'],
+                    ],
+                ]);
+            }
+        }
+
         $result = $this->category->updateCategoryItemById($catItemId, $accountId, $categoryId, $status);
         if (!$result) {
             Response::error("Failed to update category item.");
@@ -252,6 +354,23 @@ class CategoryController
         }
 
         $status = $this->normalizeStatus($post['cat_item_status'] ?? ($post['status'] ?? 'ACTIVE'));
+
+        if (!$this->wantsConfirmReassign($post)) {
+            $reassign = $this->category->findAccountsToReassign($ids, $categoryId);
+            if (!empty($reassign)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => (count($reassign) === 1
+                        ? 'One selected account is already assigned to another category. Change assignment?'
+                        : count($reassign) . ' selected accounts are already assigned to another category. Change assignment?'),
+                    'data'    => [
+                        'type'     => 'reassign_category',
+                        'accounts' => $reassign,
+                    ],
+                ]);
+            }
+        }
+
         $result = $this->category->bulkAssignCategoryItems($ids, $categoryId, $status);
         if ($result === false) {
             Response::error("Failed to bulk assign category items.");

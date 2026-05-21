@@ -1,15 +1,15 @@
-# Environment & secrets
-.env
+# # Environment & secrets
+# # .env
 
-# Composer
-/vendor/
+# # Composer
+# # /vendor/
 
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
+# # IDE
+# .idea/
+# .vscode/
+# *.swp
+# *.swo
 
-# OS
-.DS_Store
-Thumbs.db
+# # OS
+# .DS_Store
+# Thumbs.db

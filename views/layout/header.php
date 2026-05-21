@@ -74,6 +74,7 @@ $canNotifBell = $_al !== null && (
   class="light-style layout-menu-fixed"
   dir="ltr"
   data-theme="theme-default"
+  data-app-base="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>"
   data-assets-path="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/"
   data-template="vertical-menu-template-free"
 >
@@ -84,23 +85,20 @@ $canNotifBell = $_al !== null && (
       content="width=device-width, initial-scale=1.0, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0"
     />
 
-    <title>Dashboard - Analytics | Sneat - Bootstrap 5 HTML Admin Template - Pro</title>
+    <title>AP PAYROLL AUTOMATION SYSTEM</title>
 
     <meta name="description" content="" />
+
+    <link rel="dns-prefetch" href="https://cdn.datatables.net" />
 
     <!-- Favicon -->
     <link rel="icon" type="image/x-icon" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/img/favicon/favicon.ico" />
 
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Fonts (self-hosted; views/partials/fonts-public-sans.php + assets/fonts/public-sans/) -->
+    <?php include dirname(__DIR__) . '/partials/fonts-public-sans.php'; ?>
     <link href="https://cdn.datatables.net/v/bs5/dt-2.3.5/rg-1.6.0/sc-2.4.3/sr-1.4.3/datatables.min.css" rel="stylesheet" integrity="sha384-IAu2YTfI4qB07DS99TFo0pph7ZrZXIiurgMfblOByxqDQELg74RTLg4w2VaPGU4d" crossorigin="anonymous">
-    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/libs/select2/select2.min.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/libs/select2/select2-bootstrap-5-theme.min.css" />
     
     <!-- Icons. Uncomment required icon fonts -->
     <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/fonts/boxicons.css" />
@@ -110,11 +108,24 @@ $canNotifBell = $_al !== null && (
     <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/css/theme-default.css" class="template-customizer-theme-css" />
     <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/css/demo.css" />
     <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/css/add.css" />
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/css/theme-overrides.css" />
 
     <!-- Vendors CSS -->
     <link rel="stylesheet" href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/libs/perfect-scrollbar/perfect-scrollbar.css" />
 
     <!-- Page CSS -->
+    <?php
+    if (!empty($extraPageStylesheets) && is_array($extraPageStylesheets)) {
+        foreach ($extraPageStylesheets as $sheetHref) {
+            $sheetHref = (string) $sheetHref;
+            if ($sheetHref === '') {
+                continue;
+            }
+            $sheetUrl = $appBasePath . ((strpos($sheetHref, '/') === 0) ? $sheetHref : '/' . $sheetHref);
+            echo '    <link rel="stylesheet" href="' . htmlspecialchars($sheetUrl, ENT_QUOTES, 'UTF-8') . "\" />\n";
+        }
+    }
+    ?>
 
     <!-- Helpers -->
     <script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/js/helpers.js"></script>
@@ -122,12 +133,13 @@ $canNotifBell = $_al !== null && (
     <!--! Template customizer & Theme config files MUST be included after core stylesheets and helpers.js in the <head> section -->
     <!--? Config:  Mandatory theme config file contain global vars & default theme options, Set your preferred theme option in this file.  -->
     <script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/js/sneat/config.js"></script>
-    <script>window.APP_BASE_PATH = <?php echo json_encode($appBasePath); ?>;</script>
-    
-    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/js/app-env.js"></script>
+
+    <script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/vendor/libs/jquery/jquery-3.7.1.min.js"></script>
   </head>
 
   <body>
+    <div id="ajax-top-loader" class="ajax-top-loader" aria-hidden="true"></div>
     <?php
     $masterDataPages = ['companycode', 'costcenter', 'counter', 'profitcenter', 'glaccounts', 'employeecode', 'category', 'useraccess', 'audittrail'];
     $isMasterDataPage = in_array($currentPage, $masterDataPages);
@@ -222,7 +234,7 @@ $canNotifBell = $_al !== null && (
             <li class="menu-item<?php echo ($currentPage === 'payrollreport') ? ' active' : ''; ?>">
               <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=payrollreport" class="menu-link">
                 <i class="menu-icon tf-icons bx bx-note"></i>
-                <div data-i18n="Payroll Report">Payroll Uploads</div>
+                <div data-i18n="Payroll Report">Payroll Report</div>
               </a>
             </li>
             <?php endif; ?>
@@ -320,8 +332,11 @@ $canNotifBell = $_al !== null && (
                            style="line-height:1;">
                             <i class="bx bx-bell fs-4"></i>
                             <span id="notifBadge"
-                                  class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
-                                  style="display:none;font-size:10px;padding:2px 5px;min-width:18px;"></span>
+                                  class="position-absolute rounded-circle bg-danger border border-2 border-white"
+                                  style="display:none;width:10px;height:10px;top:5px;right:5px;box-shadow:0 1px 3px rgba(0,0,0,.2);"
+                                  role="status"
+                                  aria-hidden="true"
+                                  aria-label=""></span>
                         </a>
                         <div class="dropdown-menu dropdown-menu-end shadow-lg p-0"
                              style="min-width:360px;max-width:400px;border-radius:10px;overflow:hidden;">

@@ -15,7 +15,7 @@ class PayrollReportController
         $this->model = new PayrollReport();
     }
 
-    // ── UI state (session) — restore selected runs + active dropdown index ──
+    // -- UI state (session) � restore selected runs + active dropdown index --
 
     public function getUiState(): void
     {
@@ -77,7 +77,29 @@ class PayrollReportController
         echo 'You do not have permission to download reports.';
     }
 
-    // ── 1. List all payroll summaries ────────────────────────────────────────
+    /**
+     * @param int[] $ids
+     */
+    private function denyExportMissingCostCenters(array $ids): bool
+    {
+        $violations = $this->model->findCostCenterExportViolations($ids);
+        if ($violations === []) {
+            return false;
+        }
+
+        http_response_code(409);
+        header('Content-Type: text/plain; charset=utf-8');
+        $lines = PayrollReport::costCenterViolationDetailLines($violations);
+        echo "Cannot download the report until every listed department maps to a cost center in maintenance.\r\n\r\n";
+        echo "Missing cost center for:\r\n";
+        foreach ($lines as $line) {
+            echo '- ' . $line . "\r\n";
+        }
+        echo "\r\nAdd or map these in Cost Center maintenance, then try again.";
+        return true;
+    }
+
+    // -- 1. List all payroll summaries ----------------------------------------
 
     public function getSummaries(): void
     {
@@ -85,7 +107,7 @@ class PayrollReportController
         Response::json(['status' => 'success', 'data' => $rows]);
     }
 
-    // ── 2. Preview: generate report rows for selected summaries ─────────────
+    // -- 2. Preview: generate report rows for selected summaries -------------
     // Expects a JSON body: { "summary_ids": [1, 2, 3] }
 
     public function generateReport(): void
@@ -107,11 +129,23 @@ class PayrollReportController
             return;
         }
 
-        $rows = $this->model->generateRows(array_values($ids));
+        $ids = array_values($ids);
+        $violations = $this->model->findCostCenterExportViolations($ids);
+        if ($violations !== []) {
+            Response::json([
+                'status'                 => 'error',
+                'message'                => 'Some departments are not mapped to a cost center. Map them in Cost Center maintenance before generating this report.',
+                'cost_center_violations' => $violations,
+                'detail_lines'           => PayrollReport::costCenterViolationDetailLines($violations),
+            ]);
+            return;
+        }
+
+        $rows = $this->model->generateRows($ids);
         Response::json(['status' => 'success', 'data' => $rows]);
     }
 
-    // ── 3. Debug: diagnose counter resolution for a single summary ──────────
+    // -- 3. Debug: diagnose counter resolution for a single summary ----------
     // GET: ?controller=PayrollReport&action=debugReport&id=123
 
     public function debugReport(): void
@@ -125,7 +159,7 @@ class PayrollReportController
         Response::json(['status' => 'success', 'data' => $info]);
     }
 
-    // ── 3b. Preview source uploaded data for one summary ────────────────────
+    // -- 3b. Preview source uploaded data for one summary --------------------
     // GET: ?controller=PayrollReport&action=getUploadedPreview&id=123
     public function getUploadedPreview(): void
     {
@@ -143,7 +177,7 @@ class PayrollReportController
         Response::json(['status' => 'success', 'data' => $data]);
     }
 
-    // ── 4. Export single-sheet (GL report only) ─────────────────────────────
+    // -- 4. Export single-sheet (GL report only) -----------------------------
     // Expects POST: summary_ids = "1,2,3"
 
     public function exportReport($post = []): void
@@ -166,13 +200,18 @@ class PayrollReportController
             return;
         }
 
-        $rows     = $this->model->generateRows(array_values($ids));
+        $ids = array_values($ids);
+        if ($this->denyExportMissingCostCenters($ids)) {
+            return;
+        }
+
+        $rows     = $this->model->generateRows($ids);
         $filename = 'payroll_report_' . date('Ymd_His');
 
         $this->model->exportToExcel($rows, $filename);
     }
 
-    // ── 5. Preview: generate both report + accrual rows for the modal ───────
+    // -- 5. Preview: generate both report + accrual rows for the modal -------
     // Expects JSON body: { "summary_ids": [1,2,3] }
 
     public function generatePreview(): void
@@ -194,7 +233,18 @@ class PayrollReportController
             return;
         }
 
-        $ids         = array_values($ids);
+        $ids = array_values($ids);
+        $violations = $this->model->findCostCenterExportViolations($ids);
+        if ($violations !== []) {
+            Response::json([
+                'status'                 => 'error',
+                'message'                => 'Some departments are not mapped to a cost center. Map them in Cost Center maintenance before previewing or downloading.',
+                'cost_center_violations' => $violations,
+                'detail_lines'           => PayrollReport::costCenterViolationDetailLines($violations),
+            ]);
+            return;
+        }
+
         $reportRows  = $this->model->generateRows($ids);
         $accrual     = new Accrual();
         $accrualRows = $accrual->generateRows($ids);
@@ -208,7 +258,7 @@ class PayrollReportController
         ]);
     }
 
-    // ── 6. Export combined 2-sheet workbook (GL Report + Accrual) ───────────
+    // -- 6. Export combined 2-sheet workbook (GL Report + Accrual) -----------
     // Expects POST: summary_ids = "1,2,3"
 
     public function exportCombined($post = []): void
@@ -231,7 +281,11 @@ class PayrollReportController
             return;
         }
 
-        $ids         = array_values($ids);
+        $ids = array_values($ids);
+        if ($this->denyExportMissingCostCenters($ids)) {
+            return;
+        }
+
         $reportRows  = $this->model->generateRows($ids);
         $accrual     = new Accrual();
         $accrualRows = $accrual->generateRows($ids);

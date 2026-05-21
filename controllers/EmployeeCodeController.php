@@ -57,6 +57,56 @@ class EmployeeCodeController
             Response::error("No rows to save.");
         }
 
+        if (!$this->wantsConfirmSharedCode($post)) {
+            $vendorSeen = [];
+            $custSeen   = [];
+            foreach ($rows as $idx => $row) {
+                $eid = (int)($row['employee_id'] ?? 0);
+                $v   = strtoupper(trim((string)($row['vendor_code'] ?? '')));
+                $c   = strtoupper(trim((string)($row['customer_code'] ?? '')));
+                if ($v !== '') {
+                    if (isset($vendorSeen[$v]) && (int)$vendorSeen[$v] !== $eid) {
+                        Response::json([
+                            'status'  => 'confirm',
+                            'message' => 'The same vendor code is used for more than one employee in this batch. Save anyway?',
+                            'data'    => ['type' => 'shared_employee_code', 'batch' => true],
+                        ]);
+                    }
+                    $vendorSeen[$v] = $eid;
+                }
+                if ($c !== '') {
+                    if (isset($custSeen[$c]) && (int)$custSeen[$c] !== $eid) {
+                        Response::json([
+                            'status'  => 'confirm',
+                            'message' => 'The same customer code is used for more than one employee in this batch. Save anyway?',
+                            'data'    => ['type' => 'shared_employee_code', 'batch' => true],
+                        ]);
+                    }
+                    $custSeen[$c] = $eid;
+                }
+            }
+            foreach ($rows as $row) {
+                $eid = (int)($row['employee_id'] ?? 0);
+                if ($eid <= 0) {
+                    continue;
+                }
+                $v = trim((string)($row['vendor_code'] ?? ''));
+                $c = trim((string)($row['customer_code'] ?? ''));
+                $conf = $this->employeeCode->findSharedCodeConflicts($v, $c, null);
+                if (!empty($conf)) {
+                    Response::json([
+                        'status'  => 'confirm',
+                        'message' => 'Another employee is already using this vendor or customer code. Save anyway?',
+                        'data'    => [
+                            'type'       => 'shared_employee_code',
+                            'conflicts'  => $conf,
+                            'rowNo'      => (int)($row['rowNo'] ?? 0),
+                        ],
+                    ]);
+                }
+            }
+        }
+
         $result = $this->employeeCode->bulkInsert($rows);
         if ($result === false) {
             Response::error("Failed to save employee codes.");
@@ -102,6 +152,21 @@ class EmployeeCodeController
 
         if ($data['vendor_code'] === '' && $data['customer_code'] === '') {
             Response::error("At least one code (vendor or customer) is required.");
+        }
+
+        if (!$this->wantsConfirmSharedCode($post)) {
+            $c = $this->employeeCode->findSharedCodeConflicts(
+                $data['vendor_code'],
+                $data['customer_code'],
+                $data['ec_id']
+            );
+            if (!empty($c)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'Another employee is already using this vendor or customer code. Save anyway?',
+                    'data'    => ['type' => 'shared_employee_code', 'conflicts' => $c],
+                ]);
+            }
         }
 
         $result = $this->employeeCode->update($data);
@@ -212,6 +277,12 @@ class EmployeeCodeController
     {
         $raw = strtoupper(trim((string)$value));
         return in_array($raw, ['1', 'ACTIVE'], true) ? 1 : 0;
+    }
+
+    private function wantsConfirmSharedCode(array $post): bool
+    {
+        $v = $post['confirm_shared_emp_code'] ?? '';
+        return in_array(strtolower(trim((string)$v)), ['1', 'true', 'yes'], true);
     }
 }
 ?>

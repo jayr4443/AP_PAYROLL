@@ -5,11 +5,16 @@ require_once __DIR__ . '/UserRole.php';
 
 class UserAccess extends Database
 {
+    private static $schemaEnsured = false;
+
     public function __construct()
     {
         parent::__construct();
-        new UserRole();
-        $this->ensureTable();
+        if (!self::$schemaEnsured) {
+            self::$schemaEnsured = true;
+            new UserRole();
+            $this->ensureTable();
+        }
     }
 
     public function ensureTable(): void
@@ -63,31 +68,29 @@ class UserAccess extends Database
             $departmentIds = implode(',', AccessControl::getAllowedDepartmentIds());
             $positionIds = implode(',', AccessControl::getAllowedPositionIds());
 
-            $baseFrom = "FROM tbl_user_access ua
-                         INNER JOIN db_appraisal.tbl_employeelist e ON e.id = ua.employee_id
-                         LEFT JOIN db_appraisal.tbl_department d ON d.id = e.deptid
-                         WHERE e.deptid IN ({$departmentIds})
-                           AND e.posid IN ({$positionIds})";
+            $baseFrom = "FROM vw_user_access_profile v
+                         WHERE v.deptid IN ({$departmentIds})
+                           AND v.posid IN ({$positionIds})";
 
             $params = [];
 
             if ($statusFilter === 'active') {
-                $baseFrom .= " AND ua.access_status = :status_filter";
+                $baseFrom .= " AND v.access_status = :status_filter";
                 $params[':status_filter'] = 1;
             } elseif ($statusFilter === 'inactive') {
-                $baseFrom .= " AND ua.access_status = :status_filter";
+                $baseFrom .= " AND v.access_status = :status_filter";
                 $params[':status_filter'] = 0;
             }
 
             if ($search !== '') {
                 $baseFrom .= " AND (
-                    e.empid LIKE :search
-                    OR e.firstname LIKE :search
-                    OR e.middlename LIKE :search
-                    OR e.lastname LIKE :search
-                    OR d.department LIKE :search
-                    OR e.email LIKE :search
-                    OR ua.access_level LIKE :search
+                    v.empid LIKE :search
+                    OR v.firstname LIKE :search
+                    OR v.middlename LIKE :search
+                    OR v.lastname LIKE :search
+                    OR v.department LIKE :search
+                    OR v.email LIKE :search
+                    OR v.access_level LIKE :search
                 )";
                 $params[':search'] = '%' . $search . '%';
             }
@@ -103,22 +106,22 @@ class UserAccess extends Database
             $filteredStmt->execute();
             $filtered = (int)$filteredStmt->fetchColumn();
 
-            $dataSql = "SELECT ua.access_id,
-                               ua.employee_id,
-                               ua.access_level,
-                               ua.access_status,
-                               ua.created_at,
-                               ua.updated_at,
-                               e.empid,
-                               e.firstname,
-                               e.middlename,
-                               e.lastname,
-                               e.email,
-                               e.deptid,
-                               e.posid,
-                               d.department
+            $dataSql = "SELECT v.access_id,
+                               v.employee_id,
+                               v.access_level,
+                               v.access_status,
+                               v.created_at,
+                               v.updated_at,
+                               v.empid,
+                               v.firstname,
+                               v.middlename,
+                               v.lastname,
+                               v.email,
+                               v.deptid,
+                               v.posid,
+                               v.department
                           {$baseFrom}
-                          ORDER BY ua.updated_at DESC, ua.access_id DESC
+                          ORDER BY v.updated_at DESC, v.access_id DESC
                           LIMIT :start, :length";
 
             $stmt = $conn->prepare($dataSql);
@@ -247,6 +250,10 @@ class UserAccess extends Database
     /**
      * Active Accounting (generate) assignees with a usable email — for payroll upload notifications.
      *
+     * Names come from PMS (`tbl_employeelist`). Mail uses `tbl_employeelist.email`, which is refreshed
+     * from LDAP on each successful login (see `Login::authenticate`) — same source as interactive login,
+     * without a separate directory bind when sending mail.
+     *
      * @return list<array{email:string,name:string}>
      */
     public function getActiveAccountingNotificationRecipients(): array
@@ -255,7 +262,8 @@ class UserAccess extends Database
             $conn = $this->connect();
             $level = AccessControl::ROLE_ACCOUNTING;
 
-            $sql = "SELECT e.email,
+            $sql = "SELECT e.empid,
+                           e.email,
                            e.firstname,
                            e.middlename,
                            e.lastname
@@ -305,6 +313,8 @@ class UserAccess extends Database
     /**
      * Returns email addresses for all active Super Admin (role_id 1) and Admin (2) users.
      * Used as CC recipients when sending payroll upload notifications.
+     *
+     * Uses `tbl_employeelist.email` (kept in sync with LDAP on login — see `Login::authenticate`).
      *
      * @return string[]  Plain email strings ready for Mailer::sendMail() $cc param
      */

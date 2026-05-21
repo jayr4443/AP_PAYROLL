@@ -1,6 +1,7 @@
 <?php
 require_once 'models/Login.php';
 require_once 'core/Response.php';
+require_once 'core/SessionCookie.php';
 
 class LoginController
 {
@@ -13,12 +14,21 @@ class LoginController
 
     public function login($post = []): void
     {
+        $remember = !empty($post['remember_me'])
+            && !in_array((string)$post['remember_me'], ['0', 'false', 'off', ''], true);
+
         $result = $this->model->authenticate([
             'username' => trim((string)($post['username'] ?? '')),
             'password' => (string)($post['password'] ?? ''),
         ]);
 
         if (($result['status'] ?? 'error') === 'success') {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_regenerate_id(true);
+                ap_payroll_refresh_session_cookie(
+                    $remember ? AP_PAYROLL_REMEMBER_ME_LIFETIME : 0
+                );
+            }
             Response::success($result['message'] ?? 'Login successful.', $result['data'] ?? []);
             return;
         }
@@ -45,7 +55,8 @@ class LoginController
 
         session_destroy();
 
-        $appUrl = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://localhost:8080/ap_payroll'), '/');
+        $appUrl = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://172.30.5.9/ap_payroll'), '/');
+        // $appUrl = rtrim((string)($_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'http://localhost:8080/ap_payroll'), '/');
         header('Location: ' . $appUrl . '/index.php?controller=login');
         exit;
     }

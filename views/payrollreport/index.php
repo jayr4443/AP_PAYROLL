@@ -3,6 +3,16 @@ include_once __DIR__ . '/../layout/header.php';
 $userAccessLevel = (int)($_SESSION['user']['access_level'] ?? 3);
 $showCostCenter  = in_array($userAccessLevel, [1, 2, 4], true);
 $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'] ?? []);
+
+/** Email / notification deep link (?plt=...) — verified server-side, passed to JS as comma-separated IDs */
+$prPltSummaryIds = '';
+if (!empty($_GET['plt']) && is_string($_GET['plt'])) {
+    require_once __DIR__ . '/../../core/PayrollLinkToken.php';
+    $verified = PayrollLinkToken::verify($_GET['plt']);
+    if (is_array($verified) && $verified !== []) {
+        $prPltSummaryIds = implode(',', $verified);
+    }
+}
 ?>
 
 <style>
@@ -76,6 +86,7 @@ $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'
 <script>
   const APP_SHOW_COST_CENTER = <?php echo $showCostCenter ? 'true' : 'false'; ?>;
   const APP_IS_SUPER_ADMIN   = <?php echo $userAccessLevel === 1 ? 'true' : 'false'; ?>;
+  window.PR_PLT_SUMMARY_IDS = <?php echo json_encode($prPltSummaryIds, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS); ?>;
 </script>
 
 <div class="row">
@@ -113,6 +124,9 @@ $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'
 
         <!-- Data view (shown when a run is selected) -->
         <div id="dataView" class="d-none">
+          <?php if ($showCostCenter): ?>
+          <input type="hidden" id="prCompanyCodeId" value="">
+          <?php endif; ?>
           <div id="prSoftRefreshIndicator" class="d-none text-primary small mb-2" style="font-size:.8125rem;">
             <i class="bx bx-loader-alt bx-spin me-1"></i>Updating from maintenance…
           </div>
@@ -132,14 +146,17 @@ $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'
             <div class="pu-info-tile"><div class="pu-info-label">Run Type</div><div class="pu-info-value" id="infoRunType">—</div></div>
           </div>
 
+          <?php if ($showCostCenter): ?>
           <div id="prCostCenterBanner" class="alert alert-warning d-none mb-3 py-2" role="alert" style="font-size:.8125rem;">
             <i class="bx bx-info-circle me-1"></i>
             <span id="prCostCenterBannerText"></span>
-            <a href="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/index.php?controller=costcenter" class="alert-link">Open Cost Center maintenance</a>
-            <button type="button" class="btn btn-sm btn-outline-dark ms-2" id="prCostCenterRefreshBtn" title="Re-check cost centers from maintenance">
+            <button type="button" class="btn btn-link btn-sm p-0 align-baseline alert-link" id="prCostCenterAddBtn">Add cost center</button>
+            <span class="text-muted mx-1">·</span>
+            <button type="button" class="btn btn-sm btn-outline-dark ms-1" id="prCostCenterRefreshBtn" title="Re-check cost centers from maintenance">
               <i class="bx bx-refresh me-1"></i>Refresh
             </button>
           </div>
+          <?php endif; ?>
 
           <!-- Tabs -->
           <ul class="nav nav-tabs" id="payrollSheetTabs" role="tablist">
@@ -183,7 +200,7 @@ $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'
                     <tr>
                       <th style="width:36px;"></th>
                       <th>Employee ID</th>
-                      <th>Name</th>
+                      <!-- <th>Name</th> -->
                       <th class="text-end">Total Deductions</th>
                     </tr>
                   </thead>
@@ -201,7 +218,7 @@ $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'
             </p>
             <div class="d-flex gap-2 flex-wrap">
               <?php if ($userAccessLevel === 1): ?>
-              <button class="btn btn-outline-secondary btn-sm" id="debugBtn">
+              <button class="btn btn-outline-secondary btn-sm d-none" id="debugBtn">
                 <i class="bx bx-bug me-1"></i>Debug Counter
               </button>
               <?php endif; ?>
@@ -211,7 +228,6 @@ $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'
               </button>
               <button class="btn btn-success" id="downloadBtn">
                 <i class="bx bx-download me-1"></i>Download
-                <span class="badge bg-white text-success ms-1" style="font-size:.7rem;">2 sheets</span>
               </button>
               <?php else: ?>
               <?php endif; ?>
@@ -233,7 +249,6 @@ $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'
       <h5 class="offcanvas-title fw-bold mb-0" id="filterCanvasLabel">
         <i class="bx bx-filter-alt text-primary me-2"></i>Filter Payroll Runs
       </h5>
-      <p class="text-muted mb-0" style="font-size:.8125rem;">Select a run to view its data</p>
     </div>
     <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
   </div>
@@ -304,7 +319,7 @@ $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'
         </div>
         <div class="d-flex gap-2 ms-auto align-items-center">
           <button class="btn btn-success btn-sm" id="downloadFromModal" disabled>
-            <i class="bx bx-download me-1"></i>Download Combined Report
+            <i class="bx bx-download me-1"></i>Download Report
           </button>
           <button type="button" class="btn-close ms-2" data-bs-dismiss="modal"></button>
         </div>
@@ -382,6 +397,70 @@ $canExportPayrollReport = AccessControl::canExportPayrollReport($_SESSION['user'
       style="display:none;">
   <input type="hidden" name="summary_ids" id="exportIds">
 </form>
+<?php endif; ?>
+
+<?php if ($showCostCenter): ?>
+<!-- Add Cost Center (same modal as maintenance; opened from banner / NOT FOUND cells) -->
+<div class="modal fade" id="addCostCenterModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl" role="document">
+        <div class="modal-content">
+            <div class="modal-header border-bottom">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="avatar avatar-sm">
+                        <span class="avatar-initial rounded bg-label-success">
+                            <i class="bx bx-plus"></i>
+                        </span>
+                    </span>
+                    <div>
+                        <h5 class="modal-title mb-0">Add Cost Center</h5>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body px-4 py-3">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnAddRow">
+                            <i class="bx bx-plus me-1"></i>Add Row
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" id="btnClearAll">
+                            <i class="bx bx-trash me-1"></i>Clear
+                        </button>
+                    </div>
+                    <span class="badge bg-label-secondary" id="gridRowCount">1 row</span>
+                </div>
+                <div class="gp-grid-wrap">
+                    <table class="gp-grid" id="addGrid">
+                        <thead>
+                            <tr>
+                                <th class="gp-grid-th-num"></th>
+                                <th class="gp-grid-th">Cost Center Code <span class="text-danger">*</span></th>
+                                <th class="gp-grid-th">Department / Store <span class="text-danger">*</span></th>
+                                <th class="gp-grid-th">Company Code <span class="text-danger">*</span></th>
+                                <th class="gp-grid-th-del"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="addGridBody"></tbody>
+                    </table>
+                </div>
+                <div class="alert alert-danger d-flex align-items-center gap-2 mt-3 mb-0 py-2 d-none" id="gridError">
+                    <i class="bx bx-error-circle fs-5"></i>
+                    <span id="gridErrorMsg"></span>
+                </div>
+            </div>
+            <div class="modal-footer border-top bg-light">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
+                    <i class="bx bx-x me-1"></i>Cancel
+                </button>
+                <button type="button" class="btn btn-primary" id="btnSaveGrid">
+                    <i class="bx bx-save me-1"></i>
+                    <span id="saveGridText">Save</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+<script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/js/maintenance/costcenter.js"></script>
 <?php endif; ?>
 
 <script src="<?php echo htmlspecialchars($appBasePath, ENT_QUOTES); ?>/assets/js/payroll/payrollreport.js"></script>

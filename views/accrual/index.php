@@ -157,7 +157,7 @@
                     title="Preview uploaded source data for one selected summary">
               <i class="bx bx-show-alt me-1"></i>Preview Uploaded
             </button>
-            <button class="btn btn-outline-secondary btn-sm" id="debugBtn" disabled
+            <button class="btn btn-outline-secondary btn-sm d-none" id="debugBtn" disabled
                     title="Diagnose counter resolution for the first selected record">
               <i class="bx bx-bug me-1"></i>Debug Counter
             </button>

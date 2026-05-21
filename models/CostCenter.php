@@ -134,14 +134,18 @@ class CostCenter extends Database
     {
         try {
             $conn = $this->connect();
-            $sql  = "SELECT cc_id FROM tbl_cost_center
-                     WHERE BINARY cost_center = :cc
+            $norm = strtoupper(str_replace(['.', ' ', '-', '_'], '', trim((string)$costCenter)));
+            if ($norm === '') {
+                return false;
+            }
+            $sql = "SELECT cc_id FROM tbl_cost_center
+                     WHERE REPLACE(REPLACE(REPLACE(REPLACE(UPPER(TRIM(cost_center)), '.', ''), ' ', ''), '-', ''), '_', '') = :cc_norm
                        AND company_code_id    = :cmp";
             if ($excludeId !== null) {
                 $sql .= " AND cc_id != :exclude_id";
             }
             $stmt = $conn->prepare($sql);
-            $stmt->bindValue(':cc',  $costCenter);
+            $stmt->bindValue(':cc_norm', $norm);
             $stmt->bindValue(':cmp', (int)$companyCodeId, PDO::PARAM_INT);
             if ($excludeId !== null) {
                 $stmt->bindValue(':exclude_id', (int)$excludeId, PDO::PARAM_INT);
@@ -168,12 +172,18 @@ class CostCenter extends Database
             $conn->beginTransaction();
             foreach ($rows as $row) {
                 try {
+                    $cc = strtoupper(trim((string)($row['cost_center'] ?? '')));
+                    $cid = (int)($row['company_code_id'] ?? 0);
+                    if ($cc !== '' && $cid > 0 && $this->isDuplicate($cc, $cid)) {
+                        $errors[] = "Row {$cc}: duplicate cost center for this company.";
+                        continue;
+                    }
                     $stmt->execute([
-                        $row['cost_center'],
+                        $cc,
                         $row['department_id']   ?: null,
                         $row['store_id']        ?: null,
                         $row['type'],
-                        $row['company_code_id'],
+                        $cid,
                     ]);
                     $inserted++;
                 } catch (PDOException $e) {
@@ -196,12 +206,19 @@ class CostCenter extends Database
         try {
             $conn             = $this->connect();
             $duplicateIndices = [];
+            $stmt = $conn->prepare(
+                "SELECT cc_id FROM tbl_cost_center
+                 WHERE REPLACE(REPLACE(REPLACE(REPLACE(UPPER(TRIM(cost_center)), '.', ''), ' ', ''), '-', ''), '_', '') = :cc_norm
+                   AND company_code_id = :cmp"
+            );
             foreach ($items as $idx => $item) {
-                $stmt = $conn->prepare(
-                    "SELECT cc_id FROM tbl_cost_center
-                     WHERE BINARY cost_center = ? AND company_code_id = ?"
-                );
-                $stmt->execute([$item['cost_center'], $item['company_code_id']]);
+                $cc = strtoupper(str_replace(['.', ' ', '-', '_'], '', trim((string)($item['cost_center'] ?? ''))));
+                if ($cc === '') {
+                    continue;
+                }
+                $stmt->bindValue(':cc_norm', $cc);
+                $stmt->bindValue(':cmp', (int)$item['company_code_id'], PDO::PARAM_INT);
+                $stmt->execute();
                 if ($stmt->fetch()) {
                     $duplicateIndices[] = $idx;
                 }

@@ -481,6 +481,72 @@ $(document).ready(function () {
         row.classList.add('gp-row-flash');
     }
 
+    function summarizeSimilarCompanyNames(data) {
+        if (!data) return '';
+        if (Array.isArray(data.matches)) {
+            return data.matches.map(function (m) { return m.name; }).join(', ');
+        }
+        if (Array.isArray(data.rows)) {
+            return data.rows.map(function (r) {
+                var parts = (r.matches || []).map(function (m) { return m.name; });
+                return 'Row ' + (r.rowNo || '') + ': ' + parts.join(', ');
+            }).join('\n');
+        }
+        return '';
+    }
+
+    function postCompanyBulkInsert(payload, extraFields, $btn) {
+        var data = { rows: JSON.stringify(payload) };
+        if (extraFields) {
+            Object.keys(extraFields).forEach(function (k) { data[k] = extraFields[k]; });
+        }
+        $.ajax({
+            url: '../../index.php?controller=CompanyCode&action=bulkInsert',
+            type: 'POST',
+            data: data,
+            dataType: 'json'
+        }).done(function (resp) {
+            if (resp && resp.status === 'confirm' && resp.data && resp.data.type === 'similar_company_name') {
+                var detail = summarizeSimilarCompanyNames(resp.data);
+                showConfirm({
+                    title:       'Similar company name',
+                    message:     (resp.message || 'A similar record exists.') + (detail ? '\n\nMatches: ' + detail : ''),
+                    confirmText: 'Save anyway',
+                    onConfirm: function () {
+                        postCompanyBulkInsert(payload, { confirm_similar: 1 }, $btn);
+                    }
+                });
+                return;
+            }
+            if (!resp || resp.status !== 'success' || !resp.data) {
+                showToast('error', (resp && resp.message) ? resp.message : 'Bulk save failed.');
+                return;
+            }
+            var saved    = Number(resp.data.saved || 0);
+            var failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
+            if (saved > 0) { loadCompanyDataTable(); }
+            if (failures.length === 0) {
+                showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
+            } else {
+                const lines = failures.map(function (f) {
+                    return 'Row ' + (f.rowNo != null ? f.rowNo : '?') + ': ' + (f.message || '') +
+                        (f.company_code ? ' (' + f.company_code + ')' : '');
+                });
+                showToast('error', 'Saved ' + saved + ' row(s); ' + failures.length + ' failed.', {
+                    detailLines: lines,
+                    detailTitle: 'Company codes — rows not saved'
+                });
+            }
+        }).fail(function (xhr) {
+            showToast('error', (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Bulk save request failed.');
+        }).always(function () {
+            if ($btn && $btn.length) {
+                $btn.prop('disabled', false)
+                    .html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
+            }
+        });
+    }
+
     /* ════════════════════════════════
        SAVE GRID
     ════════════════════════════════ */
@@ -534,31 +600,7 @@ $(document).ready(function () {
                     const $btn = $('#btnSaveGrid');
                     $btn.prop('disabled', true)
                         .html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
-
-                    $.ajax({
-                        url: '../../index.php?controller=CompanyCode&action=bulkInsert',
-                        type: 'POST',
-                        data: { rows: JSON.stringify(payload) },
-                        dataType: 'json'
-                    }).done(function (resp) {
-                        if (!resp || resp.status !== 'success' || !resp.data) {
-                            showToast('error', (resp && resp.message) ? resp.message : 'Bulk save failed.');
-                            return;
-                        }
-                        const saved    = Number(resp.data.saved || 0);
-                        const failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
-                        if (saved > 0) { loadCompanyDataTable(); }
-                        if (failures.length === 0) {
-                            showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
-                        } else {
-                            showToast('error', 'Saved ' + saved + ', ' + failures.length + ' failed: ' + (failures[0].message || 'duplicate or invalid.'));
-                        }
-                    }).fail(function (xhr) {
-                        showToast('error', (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Bulk save request failed.');
-                    }).always(function () {
-                        $btn.prop('disabled', false)
-                            .html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
-                    });
+                    postCompanyBulkInsert(payload, null, $btn);
                 }
             });
         });
@@ -639,28 +681,44 @@ $(document).ready(function () {
                     $btn.prop('disabled', true)
                         .html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
 
-                    $.ajax({
-                        url: '../../index.php?controller=CompanyCode&action=update',
-                        type: 'POST',
-                        data: formData,
-                        dataType: 'json',
-                        success: function (response) {
-                            if (response.status === 'success') {
-                                loadCompanyDataTable();
-                                showToast('success', response.message);
-                            } else {
-                                showToast('error', response.message);
+                    function postCompanyUpdate(extra) {
+                        var fd = $.extend({}, formData, extra || {});
+                        $.ajax({
+                            url: '../../index.php?controller=CompanyCode&action=update',
+                            type: 'POST',
+                            data: fd,
+                            dataType: 'json',
+                            success: function (response) {
+                                if (response.status === 'confirm' && response.data && response.data.type === 'similar_company_name') {
+                                    var detail = summarizeSimilarCompanyNames(response.data);
+                                    showConfirm({
+                                        title:       'Similar company name',
+                                        message:     (response.message || '') + (detail ? '\n\nMatches: ' + detail : ''),
+                                        confirmText: 'Save anyway',
+                                        onConfirm: function () {
+                                            postCompanyUpdate({ confirm_similar: 1 });
+                                        }
+                                    });
+                                    return;
+                                }
+                                if (response.status === 'success') {
+                                    loadCompanyDataTable();
+                                    showToast('success', response.message);
+                                } else {
+                                    showToast('error', response.message);
+                                }
+                            },
+                            error: function (xhr) {
+                                console.error('[editForm] AJAX Error:', xhr.responseText);
+                                showToast('error', 'An error occurred. Please check the console.');
+                            },
+                            complete: function () {
+                                $btn.prop('disabled', false)
+                                    .html('<i class="bx bx-save me-1"></i>Update');
                             }
-                        },
-                        error: function (xhr) {
-                            console.error('[editForm] AJAX Error:', xhr.responseText);
-                            showToast('error', 'An error occurred. Please check the console.');
-                        },
-                        complete: function () {
-                            $btn.prop('disabled', false)
-                                .html('<i class="bx bx-save me-1"></i>Update');
-                        }
-                    });
+                        });
+                    }
+                    postCompanyUpdate(null);
                 }
             });
         });

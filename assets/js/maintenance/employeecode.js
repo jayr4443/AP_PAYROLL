@@ -195,9 +195,7 @@ $(document).ready(function () {
         if (!row) return false;
         var empCell = row.cells[1];
         var input = empCell ? empCell.querySelector('.gp-cell-inner') : null;
-        var label = empCell ? empCell.querySelector('.emp-resolve') : null;
-        return !!((input && input.classList.contains('is-invalid')) ||
-            (label && String(label.textContent || '').toLowerCase() === 'not found'));
+        return !!(input && input.classList.contains('is-invalid'));
     }
 
     function deleteNotFoundRows() {
@@ -293,14 +291,8 @@ $(document).ready(function () {
         div.textContent = value;
 
         div.addEventListener('input', function () {
-            this.classList.remove('is-invalid');
+            this.classList.remove('is-invalid', 'pms-matched');
             this.dataset.employeeId = '';
-            var nameEl = this.parentNode.querySelector('.emp-resolve');
-            if (nameEl) {
-                nameEl.textContent = '';
-                nameEl.className = 'emp-resolve';
-                nameEl.style.display = 'none';
-            }
         });
 
         div.addEventListener('blur', function () {
@@ -314,15 +306,7 @@ $(document).ready(function () {
             gridKeydown.call(this, e);
         });
 
-        var nameLabel = document.createElement('small');
-        nameLabel.className = 'emp-resolve';
-        nameLabel.style.display = 'none';
-        nameLabel.style.fontSize = '0.7rem';
-        nameLabel.style.lineHeight = '1';
-        nameLabel.style.marginTop = '2px';
-
         td.appendChild(div);
-        td.appendChild(nameLabel);
         return td;
     }
 
@@ -463,23 +447,14 @@ $(document).ready(function () {
     }
 
     function applyLookupResult(div, empid, data) {
-        var nameEl = div.parentNode.querySelector('.emp-resolve');
         if (data) {
             div.dataset.employeeId = data.id;
             div.classList.remove('is-invalid');
-            if (nameEl) {
-                nameEl.textContent = data.full_name;
-                nameEl.className = 'emp-resolve text-success d-block';
-                nameEl.style.display = '';
-            }
+            div.classList.add('pms-matched');
         } else {
             div.dataset.employeeId = '';
+            div.classList.remove('pms-matched');
             div.classList.add('is-invalid');
-            if (nameEl) {
-                nameEl.textContent = 'Not found';
-                nameEl.className = 'emp-resolve text-danger d-block';
-                nameEl.style.display = '';
-            }
         }
     }
 
@@ -620,11 +595,7 @@ $(document).ready(function () {
             div.classList.remove('is-invalid');
             if (colIdx === 0) {
                 div.dataset.employeeId = '';
-                var nameEl = div.parentNode.querySelector('.emp-resolve');
-                if (nameEl) {
-                    nameEl.textContent = '';
-                    nameEl.style.display = 'none';
-                }
+                div.classList.remove('pms-matched');
             }
         }
     }
@@ -646,6 +617,65 @@ $(document).ready(function () {
         if (!cell) return '';
         var div = cell.querySelector('.gp-cell-inner');
         return div ? (div.dataset.employeeId || '') : '';
+    }
+
+    function summarizeEmpCodeConflicts(data) {
+        if (!data || !data.conflicts || !data.conflicts.length) return '';
+        return data.conflicts.map(function (c) {
+            return (c.employee_label || c.empid || '') + ' (' + (c.matched_field || '') + ')';
+        }).join(', ');
+    }
+
+    function postEmployeeBulkInsert(payload, extraFields, $btn) {
+        var data = { rows: JSON.stringify(payload) };
+        if (extraFields) {
+            Object.keys(extraFields).forEach(function (k) { data[k] = extraFields[k]; });
+        }
+        $.ajax({
+            url: '../../index.php?controller=EmployeeCode&action=bulkInsert',
+            type: 'POST',
+            data: data,
+            dataType: 'json'
+        }).done(function (resp) {
+            if (resp && resp.status === 'confirm' && resp.data && resp.data.type === 'shared_employee_code') {
+                var msg = resp.message || 'Another employee already uses this code.';
+                var detail = summarizeEmpCodeConflicts(resp.data);
+                showConfirm({
+                    title:       'Duplicate vendor / customer code',
+                    message:     msg + (detail ? '\n\n' + detail : ''),
+                    confirmText: 'Save anyway',
+                    onConfirm: function () {
+                        postEmployeeBulkInsert(payload, { confirm_shared_emp_code: 1 }, $btn);
+                    }
+                });
+                return;
+            }
+            if (!resp || resp.status !== 'success' || !resp.data) {
+                showToast('error', (resp && resp.message) ? resp.message : 'Bulk save failed.');
+                return;
+            }
+            var saved    = Number(resp.data.saved || 0);
+            var failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
+            if (saved > 0) { loadDataTable(); }
+            if (failures.length === 0) {
+                showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
+            } else {
+                var lines = failures.map(function (f) {
+                    return 'Row ' + (f.rowNo != null ? f.rowNo : '?') + ': ' + (f.message || '') +
+                        (f.empid ? ' (employee ' + f.empid + ')' : '');
+                });
+                showToast('error', 'Saved ' + saved + ' row(s); ' + failures.length + ' failed.', {
+                    detailLines: lines,
+                    detailTitle: 'Employee codes — rows not saved'
+                });
+            }
+        }).fail(function (xhr) {
+            showToast('error', (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Bulk save request failed.');
+        }).always(function () {
+            if ($btn && $btn.length) {
+                $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
+            }
+        });
     }
 
     // ═══════════════════════════════════
@@ -671,10 +701,14 @@ $(document).ready(function () {
             var rowValid = true;
 
             if (!empidVal) {
-                tbody.rows[i].cells[1].querySelector('.gp-cell-inner').classList.add('is-invalid');
+                var empIn = tbody.rows[i].cells[1].querySelector('.gp-cell-inner');
+                empIn.classList.add('is-invalid');
+                empIn.classList.remove('pms-matched');
                 rowValid = false;
             } else if (!employeeId) {
-                tbody.rows[i].cells[1].querySelector('.gp-cell-inner').classList.add('is-invalid');
+                var empIn2 = tbody.rows[i].cells[1].querySelector('.gp-cell-inner');
+                empIn2.classList.add('is-invalid');
+                empIn2.classList.remove('pms-matched');
                 hasNotFound = true;
                 rowValid = false;
             }
@@ -721,30 +755,7 @@ $(document).ready(function () {
                 onConfirm: function () {
                     var $btn = $('#btnSaveGrid');
                     $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving...');
-
-                    $.ajax({
-                        url: '../../index.php?controller=EmployeeCode&action=bulkInsert',
-                        type: 'POST',
-                        data: { rows: JSON.stringify(payload) },
-                        dataType: 'json'
-                    }).done(function (resp) {
-                        if (!resp || resp.status !== 'success' || !resp.data) {
-                            showToast('error', (resp && resp.message) ? resp.message : 'Bulk save failed.');
-                            return;
-                        }
-                        var saved    = Number(resp.data.saved || 0);
-                        var failures = Array.isArray(resp.data.failed) ? resp.data.failed : [];
-                        if (saved > 0) { loadDataTable(); }
-                        if (failures.length === 0) {
-                            showToast('success', saved + ' row' + (saved !== 1 ? 's' : '') + ' saved successfully.');
-                        } else {
-                            showToast('error', 'Saved ' + saved + ', ' + failures.length + ' failed: ' + (failures[0].message || 'duplicate or invalid.'));
-                        }
-                    }).fail(function (xhr) {
-                        showToast('error', (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Bulk save request failed.');
-                    }).always(function () {
-                        $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i><span id="saveGridText">Save</span>');
-                    });
+                    postEmployeeBulkInsert(payload, null, $btn);
                 }
             });
         });
@@ -829,27 +840,43 @@ $(document).ready(function () {
                     var $btn = $('#btnEditSave');
                     $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Saving…');
 
-                    $.ajax({
-                        url: '../../index.php?controller=EmployeeCode&action=update',
-                        type: 'POST',
-                        data: formData,
-                        dataType: 'json',
-                        success: function (response) {
-                            if (response.status === 'success') {
-                                loadDataTable();
-                                showToast('success', response.message);
-                            } else {
-                                showToast('error', response.message);
+                    function postEcUpdate(extra) {
+                        var fd = $.extend({}, formData, extra || {});
+                        $.ajax({
+                            url: '../../index.php?controller=EmployeeCode&action=update',
+                            type: 'POST',
+                            data: fd,
+                            dataType: 'json',
+                            success: function (response) {
+                                if (response.status === 'confirm' && response.data && response.data.type === 'shared_employee_code') {
+                                    var detail = summarizeEmpCodeConflicts(response.data);
+                                    showConfirm({
+                                        title:       'Duplicate vendor / customer code',
+                                        message:     (response.message || '') + (detail ? '\n\n' + detail : ''),
+                                        confirmText: 'Save anyway',
+                                        onConfirm: function () {
+                                            postEcUpdate({ confirm_shared_emp_code: 1 });
+                                        }
+                                    });
+                                    return;
+                                }
+                                if (response.status === 'success') {
+                                    loadDataTable();
+                                    showToast('success', response.message);
+                                } else {
+                                    showToast('error', response.message);
+                                }
+                            },
+                            error: function (xhr) {
+                                console.error('[editForm] AJAX Error:', xhr.responseText);
+                                showToast('error', 'An error occurred. Please check the console.');
+                            },
+                            complete: function () {
+                                $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
                             }
-                        },
-                        error: function (xhr) {
-                            console.error('[editForm] AJAX Error:', xhr.responseText);
-                            showToast('error', 'An error occurred. Please check the console.');
-                        },
-                        complete: function () {
-                            $btn.prop('disabled', false).html('<i class="bx bx-save me-1"></i>Update');
-                        }
-                    });
+                        });
+                    }
+                    postEcUpdate(null);
                 }
             });
         });

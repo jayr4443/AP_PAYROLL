@@ -106,5 +106,30 @@ class NotificationController
         $this->notif->markAllRead($empId);
         Response::json(['status' => 'success']);
     }
+
+    /** POST notification_id — deletes a single notification for the session user. */
+    public function delete($post): void
+    {
+        $empId   = (int)($_SESSION['user']['employee_id'] ?? 0);
+        $notifId = (int)($post['notification_id'] ?? 0);
+
+        if (!$empId) {
+            Response::json(['status' => 'error', 'message' => 'Invalid request.']);
+            return;
+        }
+
+        if ($notifId <= 0) {
+            Response::json(['status' => 'error', 'message' => 'Invalid notification.']);
+            return;
+        }
+
+        $ok = $this->notif->deleteForUser($notifId, $empId);
+        if (!$ok) {
+            Response::json(['status' => 'error', 'message' => 'Could not delete notification.']);
+            return;
+        }
+
+        Response::json(['status' => 'success']);
+    }
 }
 ?>

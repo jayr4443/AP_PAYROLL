@@ -8,7 +8,7 @@ class GlobalLoader extends Database
         try {
             $conn = $this->connect();
             $sql = "SELECT code_id AS id, company_code, company_name
-                    FROM tbl_company_code
+                    FROM vw_company_codes
                     WHERE code_status = 1
                     ORDER BY company_code ASC";
             $stmt = $conn->prepare($sql);
@@ -25,8 +25,7 @@ class GlobalLoader extends Database
         try {
             $conn = $this->connect();
             $sql = "SELECT account_id AS id, account_number AS account_code
-                    FROM tbl_gl_accounts
-                    WHERE account_status = 1
+                    FROM vw_gl_accounts_active
                     ORDER BY account_number ASC";
             $stmt = $conn->prepare($sql);
             $stmt->execute();
@@ -58,8 +57,7 @@ class GlobalLoader extends Database
         try {
             $conn = $this->connect();
             $sql = "SELECT category_id AS id, category_name AS name
-                    FROM tbl_category
-                    WHERE category_status = 1
+                    FROM vw_category_active
                     ORDER BY category_name ASC";
             $stmt = $conn->prepare($sql);
             $stmt->execute();
@@ -74,10 +72,9 @@ class GlobalLoader extends Database
     {
         try {
             $conn = $this->connect();
-            $sql = "SELECT d.department_id AS id, cd.department
-                    FROM tbl_department d
-                    JOIN db_appraisal.tbl_department cd ON d.central_dept_id = cd.id
-                    ORDER BY cd.department ASC";
+            $sql = "SELECT department_id AS id, department_name AS department
+                    FROM vw_department_unified
+                    ORDER BY department_name ASC";
             $stmt = $conn->prepare($sql);
             $stmt->execute();
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -92,8 +89,7 @@ class GlobalLoader extends Database
         try {
             $conn = $this->connect();
             $sql = "SELECT store_id AS id, store_name AS store
-                    FROM tbl_store
-                    WHERE store_status = 1
+                    FROM vw_store_active
                     ORDER BY store_name ASC";
             $stmt = $conn->prepare($sql);
             $stmt->execute();

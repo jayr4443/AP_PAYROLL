@@ -61,9 +61,9 @@ $(function () {
             : (parseInt(data.unread_count, 10) || 0) + (parseInt(data.staged_payroll_files, 10) || 0);
 
         if (badgeN > 0) {
-            $badge.text(badgeN > 99 ? '99+' : badgeN).show();
+            $badge.show().attr({ 'aria-hidden': 'false', 'aria-label': 'Unread notifications' });
         } else {
-            $badge.hide();
+            $badge.hide().attr({ 'aria-hidden': 'true', 'aria-label': '' });
         }
 
         const items = data.notifications || [];
@@ -84,6 +84,16 @@ $(function () {
                   '</span>'
                 : '';
 
+            const synthetic = !!n._synthetic;
+            const nid         = parseInt(n.notification_id, 10);
+            const showDelete  = !synthetic && nid > 0;
+            const deleteBtn   = showDelete
+                ? `<button type="button" class="btn btn-sm btn-link text-danger p-0 ms-1 notif-delete-btn flex-shrink-0"
+                        data-id="${nid}" title="Delete" aria-label="Delete notification">
+                        <i class="bx bx-trash" style="font-size:1.1rem;"></i>
+                   </button>`
+                : '';
+
             const base   = (BASE || '').replace(/\/$/, '');
             const action = (n.action_url || '').trim();
             const href   = action ? (base + '/' + action.replace(/^\//, '')) : '';
@@ -93,7 +103,7 @@ $(function () {
 
             return `<li class="list-group-item list-group-item-action border-0 border-bottom px-4 py-3 notif-item"
                         data-id="${n.notification_id}" data-read="${n.is_read}"
-                        data-synthetic="${n._synthetic ? '1' : '0'}"
+                        data-synthetic="${synthetic ? '1' : '0'}"
                         role="button" ${bg}>
                         <div class="d-flex align-items-start">
                             ${iconFor(n.type)}
@@ -108,6 +118,7 @@ $(function () {
                                     ${timeAgo(n.created_at)}
                                 </small>
                             </div>
+                            ${deleteBtn}
                             ${dot}
                         </div>
                     </li>`;
@@ -120,10 +131,11 @@ $(function () {
 
     function fetchNotifications() {
         $.ajax({
-            url:      API + '&action=getRecent',
-            method:   'GET',
-            dataType: 'json',
-            success:  function (data) {
+            url:               API + '&action=getRecent',
+            method:            'GET',
+            dataType:          'json',
+            apSkipTopLoader:   true,
+            success:           function (data) {
                 if (data && data.status === 'success') {
                     render(data);
                 }
@@ -164,12 +176,39 @@ $(function () {
             return;
         }
         $.ajax({
-            url:      API + '&action=markRead',
-            method:   'POST',
-            data:     { notification_id: id },
-            complete: function () { go(); }
+            url:               API + '&action=markRead',
+            method:            'POST',
+            data:              { notification_id: id },
+            apSkipTopLoader:   true,
+            complete:          function () { go(); }
         });
     }
+
+    $(document).on('click', '.notif-delete-btn', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = parseInt($(this).data('id'), 10);
+        if (!id) return;
+        $.ajax({
+            url:               API + '&action=delete',
+            method:            'POST',
+            data:              { notification_id: id },
+            dataType:          'json',
+            apSkipTopLoader:   true,
+            success:           function (res) {
+                if (res && res.status === 'success') {
+                    fetchNotifications();
+                } else if (typeof showToast === 'function') {
+                    showToast('error', (res && res.message) ? res.message : 'Could not delete.');
+                }
+            },
+            error: function () {
+                if (typeof showToast === 'function') {
+                    showToast('error', 'Could not delete notification.');
+                }
+            }
+        });
+    });
 
     $(document).on('click', '.notif-action-link', function (e) {
         e.preventDefault();
@@ -200,10 +239,11 @@ $(function () {
 
         if (read === 1 || !id) return;
         $.ajax({
-            url:    API + '&action=markRead',
-            method: 'POST',
-            data:   { notification_id: id },
-            success: function () { fetchNotifications(); }
+            url:               API + '&action=markRead',
+            method:            'POST',
+            data:              { notification_id: id },
+            apSkipTopLoader:   true,
+            success:           function () { fetchNotifications(); }
         });
     });
 
@@ -211,10 +251,11 @@ $(function () {
     $('#notifMarkAllRead').on('click', function (e) {
         e.stopPropagation();
         $.ajax({
-            url:     API + '&action=markAllRead',
-            method:  'POST',
-            data:    {},
-            success: function () { fetchNotifications(); }
+            url:               API + '&action=markAllRead',
+            method:            'POST',
+            data:              {},
+            apSkipTopLoader:   true,
+            success:           function () { fetchNotifications(); }
         });
     });
 
@@ -240,10 +281,29 @@ $(function () {
         }, 800);
     });
 
-    // ── Init + polling ───────────────────────────────────────────────────────
+    // ── Init + polling (back off when tab hidden — less load, better scale) ─
+    let pollTimer = null;
+
+    function armPolling() {
+        clearTimeout(pollTimer);
+        var ms = document.hidden ? 120000 : 30000;
+        pollTimer = setTimeout(function () {
+            fetchNotifications();
+            armPolling();
+        }, ms);
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) {
+            fetchNotifications();
+        }
+        armPolling();
+    });
+
     fetchNotifications();
-    setInterval(fetchNotifications, 30000);  // poll badge every 30 s
-    setInterval(refreshTimes, 60000);        // tick displayed times every 60 s
+    armPolling();
+
+    setInterval(refreshTimes, 60000); // relative times in open dropdown
 
     // Expose globally so any page can call window.refreshNotifications()
     window.refreshNotifications = fetchNotifications;

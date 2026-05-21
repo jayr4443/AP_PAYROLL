@@ -2,55 +2,33 @@
 require_once 'core/Database.php';
 require_once __DIR__ . '/PayrollUpload.php';
 require_once 'vendor/autoload.php';
+require_once __DIR__ . '/../core/PayrollReportPeriod.php';
+require_once __DIR__ . '/../core/PayrollReportGl.php';
+require_once __DIR__ . '/../core/PayrollReportCounter.php';
+require_once __DIR__ . '/../core/PayrollReportExcelWriter.php';
 
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
-use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
-use PhpOffice\PhpSpreadsheet\Style\Fill;
 
 class PayrollReport extends Database
 {
-    // ── Column definitions (order matches Excel export) ───────────────────────
-    private const EXPORT_KEYS = [
-        'counter','doc_date','posting_date','doc_type','period',
-        'co_code','currency','reference','doc_header_text',
-        'account_type','account',
-        'spgl_indicator','amount_in_dc','tax_code','payment_terms',
-        'baseline_date','value_date','payment_method',
-        'cost_center','profit_center','assignment','text',
-        'reference_key_1','reference_key_2','reference_key_3',
-        'base_uom','quantity','amount_in_lc',
-    ];
-
-    private const EXPORT_HEADERS = [
-        'COUNTER','DOC DATE','POSTING DATE','DOC TYPE','PERIOD',
-        'CO CODE','CURRENCY','REFERENCE','DOC HEADER TEXT',
-        'ACCOUNT TYPE','ACCOUNT',
-        'SPGL INDICATOR','AMOUNT IN DC','TAX CODE','PAYMENT TERMS',
-        'BASELINE DATE','VALUE DATE','PAYMENT METHOD',
-        'COST CENTER','PROFIT CENTER','ASSIGNMENT','TEXT',
-        'REFERENCE KEY 1','REFERENCE KEY 2','REFERENCE KEY 3',
-        'BASE UNIT OF MEASURE','QUANTITY','AMOUNT IN LC',
-    ];
-
-    // ── Public API ────────────────────────────────────────────────────────────
+    // -- Public API ------------------------------------------------------------
 
     public function getSummaries(): array
     {
         $conn = $this->connect();
         $stmt = $conn->prepare(
-            "SELECT ps.summary_id,
-                    ps.month_period,
-                    ps.period_cover,
-                    ps.payroll_classification,
-                    ps.run_type,
-                    ps.uploaded_at,
-                    cc.company_name,
-                    cc.company_code,
-                    cc.code_id AS company_code_id
-               FROM tbl_payroll_summary ps
-               LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
-              ORDER BY ps.uploaded_at DESC"
+            "SELECT summary_id,
+                    month_period,
+                    period_cover,
+                    payroll_classification,
+                    run_type,
+                    uploaded_at,
+                    company_name,
+                    company_code,
+                    company_code_id
+               FROM vw_payroll_summary
+              ORDER BY uploaded_at DESC"
         );
         $stmt->execute();
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -74,18 +52,17 @@ class PayrollReport extends Database
         $conn = $this->connect();
 
         $hStmt = $conn->prepare(
-            "SELECT ps.summary_id,
-                    ps.company_code_id,
-                    ps.month_period,
-                    ps.period_cover,
-                    ps.payroll_classification,
-                    ps.run_type,
-                    ps.uploaded_at,
-                    cc.company_name,
-                    cc.company_code
-               FROM tbl_payroll_summary ps
-               LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
-              WHERE ps.summary_id = :sid
+            "SELECT summary_id,
+                    company_code_id,
+                    month_period,
+                    period_cover,
+                    payroll_classification,
+                    run_type,
+                    uploaded_at,
+                    company_name,
+                    company_code
+               FROM vw_payroll_summary
+              WHERE summary_id = :sid
               LIMIT 1"
         );
         $hStmt->bindValue(':sid', $summaryId, PDO::PARAM_INT);
@@ -98,65 +75,48 @@ class PayrollReport extends Database
         }
 
         $rStmt = $conn->prepare(
-            "SELECT pd.detail_id,
-                    COALESCE(
-                        NULLIF(TRIM(vcc.department), ''),
-                        apd.department,
-                        NULLIF(TRIM(pd.department_name), ''),
-                        ''
-                    ) AS department,
-                    COALESCE(vcc.cost_center, '') AS cost_center,
-                    pd.manning,
-                    pd.overtime,
-                    pd.gross_income,
-                    pd.sss,
-                    pd.sss_mpf,
-                    pd.phic,
-                    pd.hdmf,
-                    pd.additional_hdmf,
-                    pd.wtax,
-                    pd.sss_cal_loan_total,
-                    pd.hdmf_cal_loan_total,
-                    pd.other_loan_deductions,
-                    pd.total_deductions,
-                    pd.net_pay,
-                    pd.sss_ec_share,
-                    pd.sss_er_share,
-                    pd.sss_mpf_er,
-                    pd.phic_er_share,
-                    pd.hdmf_er_share
-               FROM tbl_payroll_details pd
-               LEFT JOIN vw_cost_center vcc ON vcc.cc_id = pd.cc_id
-               LEFT JOIN tbl_department pd_dep ON pd_dep.department_id = pd.department_id
-               LEFT JOIN db_appraisal.tbl_department apd ON apd.id = pd_dep.central_dept_id
-              WHERE pd.summary_id = :sid
-              ORDER BY pd.detail_id ASC"
+            "SELECT detail_id,
+                    department_resolved AS department,
+                    COALESCE(cost_center, '') AS cost_center,
+                    manning,
+                    overtime,
+                    gross_income,
+                    sss,
+                    sss_mpf,
+                    phic,
+                    hdmf,
+                    additional_hdmf,
+                    wtax,
+                    sss_cal_loan_total,
+                    hdmf_cal_loan_total,
+                    other_loan_deductions,
+                    total_deductions,
+                    net_pay,
+                    sss_ec_share,
+                    sss_er_share,
+                    sss_mpf_er,
+                    phic_er_share,
+                    hdmf_er_share
+               FROM vw_payroll_details_enriched
+              WHERE summary_id = :sid
+              ORDER BY detail_id ASC"
         );
         $rStmt->bindValue(':sid', $summaryId, PDO::PARAM_INT);
         $rStmt->execute();
         $registerRows = $rStmt->fetchAll(PDO::FETCH_ASSOC);
 
         $dStmt = $conn->prepare(
-            "SELECT pa.ec_id,
-                    pa.description,
-                    pa.amount,
-                    ec.vendor_code,
-                    ec.customer_code,
-                    e.empid,
-                    TRIM(CONCAT(
-                        COALESCE(e.firstname,''), ' ',
-                        COALESCE(NULLIF(TRIM(e.middlename),''),''), ' ',
-                        COALESCE(e.lastname,'')
-                    )) AS employee_name,
-                    COALESCE(ga.account_name, c.category_name, 'ADJUSTMENT') AS label
-               FROM tbl_payroll_adjustments pa
-               LEFT JOIN tbl_employee_codes ec ON ec.ec_id = pa.ec_id
-               LEFT JOIN db_appraisal.tbl_employeelist e ON e.id = ec.employee_id
-               LEFT JOIN tbl_category_items ci ON ci.cat_item_id = pa.cat_item_id
-               LEFT JOIN tbl_gl_accounts ga ON ga.account_id = ci.account_id
-               LEFT JOIN tbl_category c ON c.category_id = ci.category_id
-              WHERE pa.summary_id = :sid
-              ORDER BY pa.ec_id ASC, pa.adjustment_id ASC"
+            "SELECT ec_id,
+                    description,
+                    amount,
+                    vendor_code,
+                    customer_code,
+                    empid,
+                    employee_name,
+                    label
+               FROM vw_payroll_adjustments_enriched
+              WHERE summary_id = :sid
+              ORDER BY ec_id ASC, adjustment_id ASC"
         );
         $dStmt->bindValue(':sid', $summaryId, PDO::PARAM_INT);
         $dStmt->execute();
@@ -211,19 +171,11 @@ class PayrollReport extends Database
 
         $upload = new PayrollUpload();
         $sel    = $conn->prepare(
-            "SELECT pd.detail_id,
-                    COALESCE(
-                        NULLIF(TRIM(vcc.department), ''),
-                        apd.department,
-                        NULLIF(TRIM(pd.department_name), ''),
-                        ''
-                    ) AS department_label
-               FROM tbl_payroll_details pd
-               LEFT JOIN vw_cost_center vcc ON vcc.cc_id = pd.cc_id
-               LEFT JOIN tbl_department pd_dep ON pd_dep.department_id = pd.department_id
-               LEFT JOIN db_appraisal.tbl_department apd ON apd.id = pd_dep.central_dept_id
-              WHERE pd.summary_id = :sid
-                AND (pd.cc_id IS NULL OR pd.cc_id = 0)"
+            "SELECT detail_id,
+                    department_resolved AS department_label
+               FROM vw_payroll_details_enriched
+              WHERE summary_id = :sid
+                AND (cc_id IS NULL OR cc_id = 0)"
         );
         $sel->bindValue(':sid', $summaryId, PDO::PARAM_INT);
         $sel->execute();
@@ -272,6 +224,89 @@ class PayrollReport extends Database
     }
 
     /**
+     * Payroll detail departments that still have no cost center after backfill from maintenance.
+     * Export / preview should be blocked until these are mapped in Cost Center maintenance.
+     *
+     * @param int[] $summaryIds
+     * @return list<array{summary_id:int, department:string}>
+     */
+    public function findCostCenterExportViolations(array $summaryIds): array
+    {
+        $ids = array_values(array_unique(array_filter(
+            array_map('intval', $summaryIds),
+            static fn ($v) => $v > 0
+        )));
+        if ($ids === []) {
+            return [];
+        }
+
+        $conn         = $this->connect();
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+
+        $stmt = $conn->prepare(
+            "SELECT summary_id, company_code_id
+               FROM vw_payroll_summary
+              WHERE summary_id IN ({$placeholders})"
+        );
+        $stmt->execute($ids);
+        $summaries = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $violations = [];
+        $seen       = [];
+
+        foreach ($summaries as $sum) {
+            $sid = (int)($sum['summary_id'] ?? 0);
+            $cid = (int)($sum['company_code_id'] ?? 0);
+            if ($sid <= 0) {
+                continue;
+            }
+            if ($cid > 0) {
+                $this->backfillCostCentersForSummary($sid, $cid, $conn);
+            }
+
+            $rStmt = $conn->prepare(
+                "SELECT DISTINCT TRIM(department_resolved) AS dept
+                   FROM vw_payroll_details_enriched
+                  WHERE summary_id = :sid
+                    AND TRIM(COALESCE(cost_center, '')) = ''
+                    AND TRIM(COALESCE(department_resolved, '')) <> ''"
+            );
+            $rStmt->bindValue(':sid', $sid, PDO::PARAM_INT);
+            $rStmt->execute();
+
+            foreach ($rStmt->fetchAll(PDO::FETCH_COLUMN) as $deptRaw) {
+                $dept = trim((string)$deptRaw);
+                if ($dept === '') {
+                    continue;
+                }
+                $key = $sid . "\0" . strtolower($dept);
+                if (isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key]           = true;
+                $violations[] = [
+                    'summary_id'  => $sid,
+                    'department'  => $dept,
+                ];
+            }
+        }
+
+        return $violations;
+    }
+
+    /**
+     * @param list<array{summary_id:int, department:string}> $violations
+     * @return string[]
+     */
+    public static function costCenterViolationDetailLines(array $violations): array
+    {
+        return array_values(array_map(
+            static fn (array $v) => 'Summary #' . (int)$v['summary_id'] . ' � ' . ($v['department'] ?? ''),
+            $violations
+        ));
+    }
+
+    /**
      * Build all report rows for the given summary IDs.
      * Each summary expands into multiple line-item rows.
      * Rows carry a _type meta-field ('header_row'|'line_row'|'total_row')
@@ -285,21 +320,20 @@ class PayrollReport extends Database
         $placeholders = implode(',', array_fill(0, count($summaryIds), '?'));
 
         $stmt = $conn->prepare(
-            "SELECT ps.summary_id,
-                    ps.month_period,
-                    ps.period_cover,
-                    ps.payroll_classification,
-                    cc.company_code,
-                    cc.company_name,
-                    cc.code_id AS company_code_id
-               FROM tbl_payroll_summary ps
-               LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
-              WHERE ps.summary_id IN ({$placeholders})
-              ORDER BY ps.uploaded_at ASC"
+            "SELECT summary_id,
+                    month_period,
+                    period_cover,
+                    payroll_classification,
+                    company_code,
+                    company_name,
+                    company_code_id
+               FROM vw_payroll_summary
+              WHERE summary_id IN ({$placeholders})
+              ORDER BY uploaded_at ASC"
         );
         $stmt->execute(array_values($summaryIds));
 
-        $glMap = $this->loadGlMap($conn);
+        $glMap = PayrollReportGl::loadMap($conn);
         $all   = [];
 
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $summary) {
@@ -329,7 +363,7 @@ class PayrollReport extends Database
 
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Report');
-        $this->writeSheetFromRows($sheet, $rows);
+        PayrollReportExcelWriter::writeSheetFromRows($sheet, $rows);
 
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header("Content-Disposition: attachment; filename=\"{$filename}.xlsx\"");
@@ -351,11 +385,11 @@ class PayrollReport extends Database
 
         $sheet1 = $spreadsheet->getActiveSheet();
         $sheet1->setTitle('GL Report');
-        $this->writeSheetFromRows($sheet1, $reportRows);
+        PayrollReportExcelWriter::writeSheetFromRows($sheet1, $reportRows);
 
         $sheet2 = $spreadsheet->createSheet();
         $sheet2->setTitle('Accrual');
-        $this->writeSheetFromRows($sheet2, $accrualRows);
+        PayrollReportExcelWriter::writeSheetFromRows($sheet2, $accrualRows);
 
         $spreadsheet->setActiveSheetIndex(0);
 
@@ -366,135 +400,7 @@ class PayrollReport extends Database
         exit;
     }
 
-    /**
-     * Writes report rows (header + data + styling) onto the given worksheet.
-     * Used by both single-sheet and combined exports.
-     */
-    private function writeSheetFromRows(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, array $rows): void
-    {
-        // ── Column headers ────────────────────────────────────────────────────
-        foreach (self::EXPORT_HEADERS as $i => $label) {
-            $col = Coordinate::stringFromColumnIndex($i + 1);
-            $sheet->setCellValue("{$col}1", $label);
-        }
-
-        $lastCol = Coordinate::stringFromColumnIndex(count(self::EXPORT_HEADERS));
-        $sheet->getStyle("A1:{$lastCol}1")->applyFromArray([
-            'font'      => ['bold' => true, 'color' => ['rgb' => 'FFFFFF'], 'size' => 11, 'name' => 'Arial'],
-            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '000000']],
-            'alignment' => ['horizontal' => 'center', 'vertical' => 'center'],
-        ]);
-        $sheet->getRowDimension(1)->setRowHeight(18);
-
-        // ── Data rows ─────────────────────────────────────────────────────────
-        foreach ($rows as $ri => $row) {
-            $rowNum = $ri + 2;
-            foreach (self::EXPORT_KEYS as $ci => $key) {
-                $val = $row[$key] ?? '';
-                if ($val !== '' && $val !== null) {
-                    $col = Coordinate::stringFromColumnIndex($ci + 1);
-                    $sheet->setCellValue("{$col}{$rowNum}", $val);
-                }
-            }
-        }
-
-        // ── Per-row / per-cell colour rules ───────────────────────────────────
-        $accountCol    = Coordinate::stringFromColumnIndex(array_search('account',       self::EXPORT_KEYS, true) + 1);
-        $costCenterCol = Coordinate::stringFromColumnIndex(array_search('cost_center',   self::EXPORT_KEYS, true) + 1);
-        $profitCtrCol  = Coordinate::stringFromColumnIndex(array_search('profit_center', self::EXPORT_KEYS, true) + 1);
-        $amtDcCol      = Coordinate::stringFromColumnIndex(array_search('amount_in_dc',  self::EXPORT_KEYS, true) + 1);
-        $amtLcCol      = Coordinate::stringFromColumnIndex(array_search('amount_in_lc',  self::EXPORT_KEYS, true) + 1);
-
-        foreach ($rows as $ri => $row) {
-            $rowNum   = $ri + 2;
-            $styleTag = (string)($row['_style_tag'] ?? '');
-            $amt      = (float)($row['amount_in_dc'] ?? 0);
-
-            if ($amt > 0) {
-                foreach (self::EXPORT_KEYS as $ci => $key) {
-                    $val = $row[$key] ?? '';
-                    if ($val === '' || $val === null) continue;
-                    $col = Coordinate::stringFromColumnIndex($ci + 1);
-                    $sheet->getStyle("{$col}{$rowNum}")->getFill()
-                          ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('FFFF99');
-                }
-            }
-
-            if ($amt < 0) {
-                $sheet->getStyle("{$amtDcCol}{$rowNum}")->getFill()
-                      ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('538DD5');
-                $sheet->getStyle("{$amtLcCol}{$rowNum}")->getFill()
-                      ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('538DD5');
-            }
-
-            $accountFill = '';
-            switch ($styleTag) {
-                case 'salary':
-                    $accountFill = '92D050';
-                    if (trim((string)($row['cost_center'] ?? '')) !== '') {
-                        $sheet->getStyle("{$costCenterCol}{$rowNum}")->getFill()
-                              ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('92D050');
-                    }
-                    if (trim((string)($row['profit_center'] ?? '')) !== '') {
-                        $sheet->getStyle("{$profitCtrCol}{$rowNum}")->getFill()
-                              ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('92D050');
-                    }
-                    break;
-                case 'salary_ot':     $accountFill = '00B050'; break;
-                case 'sss_er':        $accountFill = 'FF9800'; break;
-                case 'phic_er':       $accountFill = 'E26B0A'; break;
-                case 'hdmf_er':       $accountFill = '974706'; break;
-                case 'premium':       $accountFill = '538DD5'; break;
-                case 'wtax':          $accountFill = 'FF0000'; break;
-                case 'loan_deduction':$accountFill = 'FF00FF'; break;
-                case 'tendo_pay':     $accountFill = 'FCD5B4'; break;
-                case 'customer_vendor':$accountFill = '000000'; break;
-                case 'bdo_total':     $accountFill = 'FFC000'; break;
-            }
-
-            if ($accountFill !== '') {
-                $sheet->getStyle("{$accountCol}{$rowNum}")->getFill()
-                      ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB($accountFill);
-                if ($accountFill === '000000') {
-                    $sheet->getStyle("{$accountCol}{$rowNum}")->getFont()->getColor()->setRGB('FFFFFF');
-                }
-            }
-        }
-
-        // ── Alignment ─────────────────────────────────────────────────────────
-        $lastDataRow = count($rows) + 1;
-        if ($lastDataRow >= 2) {
-            $centerKeys = ['doc_date','posting_date','doc_type','period','co_code','account_type','spgl_indicator'];
-            foreach ($centerKeys as $key) {
-                $col = Coordinate::stringFromColumnIndex(array_search($key, self::EXPORT_KEYS, true) + 1);
-                $sheet->getStyle("{$col}2:{$col}{$lastDataRow}")
-                      ->getAlignment()->setHorizontal('center')->setVertical('center');
-            }
-        }
-
-        // ── Column widths ─────────────────────────────────────────────────────
-        $widthMap = [
-            'counter' => 8, 'doc_date' => 10, 'posting_date' => 10, 'doc_type' => 5,
-            'period' => 5, 'co_code' => 6, 'currency' => 6, 'reference' => 16,
-            'doc_header_text' => 14, 'account_type' => 5, 'account' => 12,
-            'spgl_indicator' => 5, 'amount_in_dc' => 12, 'tax_code' => 3,
-            'payment_terms' => 3, 'baseline_date' => 3, 'value_date' => 3,
-            'payment_method' => 3, 'cost_center' => 12, 'profit_center' => 10,
-            'assignment' => 16, 'text' => 38, 'reference_key_1' => 3,
-            'reference_key_2' => 3, 'reference_key_3' => 12,
-            'base_uom' => 3, 'quantity' => 3, 'amount_in_lc' => 12,
-        ];
-
-        foreach (self::EXPORT_KEYS as $ci => $key) {
-            $col = Coordinate::stringFromColumnIndex($ci + 1);
-            $sheet->getColumnDimension($col)->setAutoSize(false);
-            $sheet->getColumnDimension($col)->setWidth($widthMap[$key] ?? 10);
-        }
-
-        $sheet->freezePane('A2');
-    }
-
-    // ── Protected hook methods (overridable by subclasses like Accrual) ──────
+    // -- Protected hook methods (overridable by subclasses like Accrual) ------
 
     /**
      * Build the base document-header row for a summary.
@@ -506,18 +412,18 @@ class PayrollReport extends Database
         $monthPeriod    = strtoupper(trim((string)($summary['month_period']           ?? '')));
         $periodCover    = strtoupper(trim((string)($summary['period_cover']           ?? '')));
         $classRaw       = strtoupper(trim((string)($summary['payroll_classification'] ?? '')));
-        $classification = $this->expandClassification($classRaw);
+        $classification = PayrollReportPeriod::expandClassification($classRaw);
         $companyCodeId  = (int)($summary['company_code_id'] ?? 0);
         $companyCode    = trim((string)($summary['company_code'] ?? ''));
 
-        $is1st    = $this->is1stPeriod($monthPeriod);
-        $monthNum = $this->extractMonthNumber($monthPeriod . ' ' . $periodCover);
-        $year     = $this->extractYear($periodCover . ' ' . $monthPeriod);
-        $day      = $is1st ? 15 : 30;
+        $is1st    = PayrollReportPeriod::is1stPeriod($monthPeriod);
+        $monthNum = PayrollReportPeriod::extractMonthNumber($monthPeriod . ' ' . $periodCover);
+        $year     = PayrollReportPeriod::extractYear($periodCover . ' ' . $monthPeriod);
+        $day      = PayrollReportPeriod::getPayrollDay($is1st, $monthNum, $year);
         $docDate  = sprintf('%02d/%02d/%04d', $monthNum > 0 ? $monthNum : 1, $day, $year);
-        $counter  = $this->resolveCounter($companyCodeId, $is1st, $classification, $conn);
+        $counter  = PayrollReportCounter::resolve($companyCodeId, $is1st, $classification, $conn);
 
-        $row = $this->blankRow();
+        $row = PayrollReportExcelWriter::blankRow();
         $row['counter']         = $counter;
         $row['doc_date']        = $docDate;
         $row['posting_date']    = $docDate;
@@ -547,17 +453,14 @@ class PayrollReport extends Database
 
     /**
      * Format a month number + year into a short reference string.
-     * e.g. (11, 2025) → "NOV-2025"
+     * e.g. (11, 2025) ? "NOV-2025"
      */
     protected function formatMonthYearReference(int $monthNum, int $year): string
     {
-        $months = ['', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
-                       'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-        $mon = ($monthNum >= 1 && $monthNum <= 12) ? $months[$monthNum] : 'UNK';
-        return "{$mon}-{$year}";
+        return PayrollReportPeriod::formatMonthYearReference($monthNum, $year);
     }
 
-    // ── Private: main line-item builder ──────────────────────────────────────
+    // -- Private: main line-item builder --------------------------------------
 
     private function buildLineItems(array $summary, PDO $conn, array $glMap): array
     {
@@ -565,17 +468,17 @@ class PayrollReport extends Database
         $monthPeriod    = strtoupper(trim((string)($summary['month_period']           ?? '')));
         $periodCover    = strtoupper(trim((string)($summary['period_cover']           ?? '')));
         $classRaw       = strtoupper(trim((string)($summary['payroll_classification'] ?? '')));
-        $classification = $this->expandClassification($classRaw);
+        $classification = PayrollReportPeriod::expandClassification($classRaw);
         $companyCodeId  = (int)($summary['company_code_id'] ?? 0);
         $companyCode    = trim((string)($summary['company_code'] ?? ''));
         $companyName    = trim((string)($summary['company_name'] ?? ''));
 
-        $is1st    = $this->is1stPeriod($monthPeriod);
-        $monthNum = $this->extractMonthNumber($monthPeriod . ' ' . $periodCover);
-        $year     = $this->extractYear($periodCover . ' ' . $monthPeriod);
-        $day      = $is1st ? 15 : 30;
+        $is1st    = PayrollReportPeriod::is1stPeriod($monthPeriod);
+        $monthNum = PayrollReportPeriod::extractMonthNumber($monthPeriod . ' ' . $periodCover);
+        $year     = PayrollReportPeriod::extractYear($periodCover . ' ' . $monthPeriod);
+        $day      = PayrollReportPeriod::getPayrollDay($is1st, $monthNum, $year);
         $docDate  = sprintf('%02d/%02d/%04d', $monthNum > 0 ? $monthNum : 1, $day, $year);
-        $counter  = $this->resolveCounter($companyCodeId, $is1st, $classification, $conn);
+        $counter  = PayrollReportCounter::resolve($companyCodeId, $is1st, $classification, $conn);
         $reference = $is1st ? 'PAYROLL 1ST HALF' : 'PAYROLL 2ND HALF';
 
         $docHeader = [
@@ -590,10 +493,10 @@ class PayrollReport extends Database
             'doc_header_text' => 'PAYROLL ' . $classification,
         ];
 
-        $groupLabel = "Summary #{$summaryId} — {$companyName} | {$summary['month_period']}";
+        $groupLabel = "Summary #{$summaryId} � {$companyName} | {$summary['month_period']}";
         $details    = $this->loadDetails($summaryId, $conn);
         $adjustments = $this->loadAdjustments($summaryId, $conn);
-        $textValue   = $this->buildPostingText($periodCover, $docDate);
+        $textValue   = PayrollReportPeriod::buildPostingText($periodCover, $docDate);
 
         $rows      = [];
         $firstRow  = true;
@@ -625,7 +528,7 @@ class PayrollReport extends Database
             string $styleTag     = ''
         ) use (&$rows, &$firstRow, &$totalAmt, &$lineNum, $docHeader, $groupLabel, $textValue) {
 
-            $row = $this->blankRow();
+            $row = PayrollReportExcelWriter::blankRow();
             $lineNum++;
 
             // All rows carry the document header fields
@@ -659,12 +562,12 @@ class PayrollReport extends Database
             $rows[] = $row;
         };
 
-        // ══════════════════════════════════════════════════════════════════
-        // GROUP 1 — Per-department items (from tbl_payroll_details)
-        // ══════════════════════════════════════════════════════════════════
+        // ------------------------------------------------------------------
+        // GROUP 1 � Per-department items (from tbl_payroll_details)
+        // ------------------------------------------------------------------
 
         // 1. Salaries
-        $salGl = $this->findGlByCategory($glMap, ['BASIC SALARY','SALARIES','SALARY'], ['OT','OVERTIME']);
+        $salGl = PayrollReportGl::findByCategory($glMap, ['BASIC SALARY','SALARIES','SALARY'], ['OT','OVERTIME']);
         if ($salGl) {
             $salMeta = $makeGlMeta($salGl, 'S');
             foreach ($details as $d) {
@@ -676,7 +579,7 @@ class PayrollReport extends Database
         }
 
         // 2. Salary OT (only departments with OT > 0)
-        $otGl = $this->findGlByCategory($glMap, ['SALARY OT','OVERTIME',' OT'], []);
+        $otGl = PayrollReportGl::findByCategory($glMap, ['SALARY OT','OVERTIME',' OT'], []);
         if ($otGl) {
             $otMeta = $makeGlMeta($otGl, 'S');
             foreach ($details as $d) {
@@ -690,7 +593,7 @@ class PayrollReport extends Database
         }
 
         // 3. SSS ER per department (sss_er_share + sss_mpf_er + sss_ec_share)
-        $sssErGl = $this->findGlByCategory($glMap, ['SSS ER','SSS EMPLOYER'], []);
+        $sssErGl = PayrollReportGl::findByCategory($glMap, ['SSS ER','SSS EMPLOYER'], []);
         if ($sssErGl) {
             $sssErMeta = $makeGlMeta($sssErGl, 'S');
             foreach ($details as $d) {
@@ -704,7 +607,7 @@ class PayrollReport extends Database
         }
 
         // 4. PHIC ER per department
-        $phicErGl = $this->findGlByCategory($glMap, ['PHIC ER','PHIC EMPLOYER','PHILHEALTH ER'], []);
+        $phicErGl = PayrollReportGl::findByCategory($glMap, ['PHIC ER','PHIC EMPLOYER','PHILHEALTH ER'], []);
         if ($phicErGl) {
             $phicErMeta = $makeGlMeta($phicErGl, 'S');
             foreach ($details as $d) {
@@ -718,7 +621,7 @@ class PayrollReport extends Database
         }
 
         // 5. HDMF ER per department
-        $hdmfErGl = $this->findGlByCategory($glMap, ['HDMF ER','HDMF EMPLOYER','PAGIBIG ER'], []);
+        $hdmfErGl = PayrollReportGl::findByCategory($glMap, ['HDMF ER','HDMF EMPLOYER','PAGIBIG ER'], []);
         if ($hdmfErGl) {
             $hdmfErMeta = $makeGlMeta($hdmfErGl, 'S');
             foreach ($details as $d) {
@@ -731,12 +634,26 @@ class PayrollReport extends Database
             }
         }
 
-        // ══════════════════════════════════════════════════════════════════
-        // GROUP 2 — Totals across all departments (employee contributions)
-        // ══════════════════════════════════════════════════════════════════
+        // ------------------------------------------------------------------
+        // GROUP 2 � Totals across all departments (employee contributions)
+        // ------------------------------------------------------------------
 
-        // 6. SSS Premium: -(sum of sss + sss_mpf across all depts)
-        $sssPremGl = $this->findGlByCategory($glMap, ['SSS EE','SSS PREMIUM','SSS EMPLOYEE'], []);
+        // 6. WTax (compensation withholding): -(sum of wtax across all depts) � before SSS/PHIC/HDMF premiums
+        $wtaxGl = PayrollReportGl::findByCategory($glMap, ['WTAX','WITHHOLDING TAX','W. TAX','COMPENSATION TAX'], ['REFUND']);
+        if ($wtaxGl) {
+            $wtaxMeta = $makeGlMeta($wtaxGl, 'S');
+            $total = 0.0;
+            foreach ($details as $d) {
+                $total += (float)$d['wtax'];
+            }
+            if (abs($total) > 0.001) {
+                $addRow($wtaxMeta, $wtaxMeta['account_number'], -$total,
+                    '', '', $wtaxMeta['assignment'], 'line_row', 'wtax');
+            }
+        }
+
+        // 7. SSS Premium: -(sum of sss + sss_mpf across all depts)
+        $sssPremGl = PayrollReportGl::findByCategory($glMap, ['SSS EE','SSS PREMIUM','SSS EMPLOYEE'], []);
         if ($sssPremGl) {
             $sssPremMeta = $makeGlMeta($sssPremGl, 'S');
             $total = 0.0;
@@ -747,8 +664,8 @@ class PayrollReport extends Database
             }
         }
 
-        // 7. PHIC Premium: -(sum of phic across all depts)
-        $phicPremGl = $this->findGlByCategory($glMap, ['PHIC EE','PHIC PREMIUM','PHIC EMPLOYEE','PHILHEALTH EE'], []);
+        // 8. PHIC Premium: -(sum of phic across all depts)
+        $phicPremGl = PayrollReportGl::findByCategory($glMap, ['PHIC EE','PHIC PREMIUM','PHIC EMPLOYEE','PHILHEALTH EE'], []);
         if ($phicPremGl) {
             $phicPremMeta = $makeGlMeta($phicPremGl, 'S');
             $total = 0.0;
@@ -759,8 +676,8 @@ class PayrollReport extends Database
             }
         }
 
-        // 8. HDMF Premium: -(sum of hdmf + additional_hdmf across all depts)
-        $hdmfPremGl = $this->findGlByCategory($glMap, ['HDMF EE','HDMF PREMIUM','HDMF EMPLOYEE','PAGIBIG EE'], []);
+        // 9. HDMF Premium: -(sum of hdmf + additional_hdmf across all depts)
+        $hdmfPremGl = PayrollReportGl::findByCategory($glMap, ['HDMF EE','HDMF PREMIUM','HDMF EMPLOYEE','PAGIBIG EE'], []);
         if ($hdmfPremGl) {
             $hdmfPremMeta = $makeGlMeta($hdmfPremGl, 'S');
             $total = 0.0;
@@ -771,32 +688,20 @@ class PayrollReport extends Database
             }
         }
 
-        // 9. WTax: -(sum of wtax across all depts), only if figures exist
-        $wtaxGl = $this->findGlByCategory($glMap, ['WTAX','WITHHOLDING TAX','W. TAX','COMPENSATION TAX'], ['REFUND']);
-        if ($wtaxGl) {
-            $wtaxMeta = $makeGlMeta($wtaxGl, 'S');
-            $total = 0.0;
-            foreach ($details as $d) $total += (float)$d['wtax'];
-            if (abs($total) > 0.001) {
-                $addRow($wtaxMeta, $wtaxMeta['account_number'], -$total,
-                    '', '', $wtaxMeta['assignment'], 'line_row', 'wtax');
-            }
-        }
-
-        // ══════════════════════════════════════════════════════════════════
-        // GROUP 3 — Deduction-register adjustments (tbl_payroll_adjustments)
-        // ══════════════════════════════════════════════════════════════════
+        // ------------------------------------------------------------------
+        // GROUP 3 � Deduction-register adjustments (tbl_payroll_adjustments)
+        // ------------------------------------------------------------------
         $this->addAdjustmentRows($adjustments, $addRow, $makeGlMeta);
 
-        // ══════════════════════════════════════════════════════════════════
-        // TOTAL row — Account 1030610, Assignment BDO, Amount = -sum
-        // ══════════════════════════════════════════════════════════════════
-        $totalRow = $this->blankRow();
+        // ------------------------------------------------------------------
+        // TOTAL row � Account 1030610, Assignment BDO, Amount = -sum
+        // ------------------------------------------------------------------
+        $totalRow = PayrollReportExcelWriter::blankRow();
         foreach ($docHeader as $k => $v) $totalRow[$k] = $v;
         $totalRow['_type']        = 'total_row';
         $totalRow['_group_label'] = $groupLabel;
         $totalRow['_style_tag']   = 'bdo_total';
-        $bdoGl                    = $this->findGlByAccountNumber($glMap, '1030610');
+        $bdoGl                    = PayrollReportGl::findByAccountNumber($glMap, '1030610');
         $bdoMeta                  = $makeGlMeta($bdoGl, 'S');
         $totalRow['account_type'] = $bdoMeta['account_type'];
         $totalRow['account']      = $bdoMeta['account_number'] !== '' ? $bdoMeta['account_number'] : '1030610';
@@ -811,14 +716,14 @@ class PayrollReport extends Database
         return $rows;
     }
 
-    // ── Private: adjustment rows (deduction register) ─────────────────────────
+    // -- Private: adjustment rows (deduction register) -------------------------
 
     /**
      * Processes tbl_payroll_adjustments into report rows.
      *
      * Grouping logic:
-     *   Account type S (GL) → one total row per category  × -1
-     *   Account type D (Customer) / K (Vendor) → one row per employee × -1
+     *   Account type S (GL) ? one total row per category  � -1
+     *   Account type D (Customer) / K (Vendor) ? one row per employee � -1
      */
     private function addAdjustmentRows(array $adjustments, callable $addRow, callable $makeGlMeta): void
     {
@@ -841,7 +746,7 @@ class PayrollReport extends Database
                 'account_name'   => $adj['account_name']   ?? '',
             ];
 
-            $acctType = $this->resolveAccountType(
+            $acctType = PayrollReportGl::resolveAccountType(
                 (string)($adj['category_name'] ?? ''),
                 (string)($adj['gl_assignment'] ?? ''),
                 (string)($adj['account_type'] ?? '')
@@ -873,8 +778,8 @@ class PayrollReport extends Database
             }
 
             $categoryName    = (string)($adj['category_name'] ?? '');
-            $isLoanDeduction = $this->isLoanDeductionCategory($categoryName);
-            $isOtherIncome   = $this->isOtherIncomeCategory($categoryName);
+            $isLoanDeduction = PayrollReportGl::isLoanDeductionCategory($categoryName);
+            $isOtherIncome   = PayrollReportGl::isOtherIncomeCategory($categoryName);
 
             // Customer/Vendor: total same transaction + employee code.
             if ($acctType === 'D' || $acctType === 'K') {
@@ -935,7 +840,8 @@ class PayrollReport extends Database
             }
 
             // Default S-type behavior: keep per line item.
-            $addRow($meta, $account, -$amount, '', '', $assignment);
+            $premTag = PayrollReportGl::adjustmentLooksLikeEmployeePremium($adj) ? 'premium' : '';
+            $addRow($meta, $account, -$amount, '', '', $assignment, 'line_row', $premTag);
         }
 
         foreach ($loanGroups as $g) {
@@ -954,25 +860,40 @@ class PayrollReport extends Database
         }
     }
 
-    // ── Private: data loaders ─────────────────────────────────────────────────
+    // -- Private: data loaders -------------------------------------------------
 
     private function loadDetails(int $summaryId, PDO $conn): array
     {
         $stmt = $conn->prepare(
-            "SELECT pd.*,
-                    vcc.cost_center,
-                    COALESCE(
-                        NULLIF(TRIM(vcc.department), ''),
-                        apd.department,
-                        NULLIF(TRIM(pd.department_name), ''),
-                        ''
-                    ) AS department
-               FROM tbl_payroll_details pd
-               LEFT JOIN vw_cost_center vcc ON vcc.cc_id = pd.cc_id
-               LEFT JOIN tbl_department pd_dep ON pd_dep.department_id = pd.department_id
-               LEFT JOIN db_appraisal.tbl_department apd ON apd.id = pd_dep.central_dept_id
-              WHERE pd.summary_id = :sid
-              ORDER BY pd.detail_id ASC"
+            "SELECT detail_id,
+                    summary_id,
+                    cc_id,
+                    department_id,
+                    department_name,
+                    manning,
+                    overtime,
+                    gross_income,
+                    sss,
+                    sss_mpf,
+                    phic,
+                    hdmf,
+                    additional_hdmf,
+                    wtax,
+                    sss_cal_loan_total,
+                    hdmf_cal_loan_total,
+                    other_loan_deductions,
+                    total_deductions,
+                    net_pay,
+                    sss_ec_share,
+                    sss_er_share,
+                    sss_mpf_er,
+                    phic_er_share,
+                    hdmf_er_share,
+                    cost_center,
+                    department_resolved AS department
+               FROM vw_payroll_details_enriched
+              WHERE summary_id = :sid
+              ORDER BY detail_id ASC"
         );
         $stmt->bindValue(':sid', $summaryId, PDO::PARAM_INT);
         $stmt->execute();
@@ -984,38 +905,27 @@ class PayrollReport extends Database
         $deptSelect = $this->buildEmployeeDepartmentSelect($conn);
 
         $stmt = $conn->prepare(
-            "SELECT pa.ec_id,
-                    pa.cat_item_id,
-                    pa.description,
-                    pa.amount,
-                    ec.vendor_code,
-                    ec.customer_code,
-                    ga.account_number,
-                    ga.account_name,
-                    ga.account_type,
-                    ga.spgl_indicator,
-                    ga.assignment  AS gl_assignment,
-                    ga.reference_key,
-                    c.category_name,
-                    e.empid,
+            "SELECT v.ec_id,
+                    v.cat_item_id,
+                    v.description,
+                    v.amount,
+                    v.vendor_code,
+                    v.customer_code,
+                    v.account_number,
+                    v.account_name,
+                    v.account_type,
+                    v.spgl_indicator,
+                    v.gl_assignment,
+                    v.reference_key,
+                    v.category_name,
+                    v.empid,
                     {$deptSelect}
-                    TRIM(CONCAT(
-                        COALESCE(e.firstname,''), ' ',
-                        COALESCE(e.lastname,'')
-                    )) AS first_last_name,
-                    TRIM(CONCAT(
-                        COALESCE(e.firstname,''), ' ',
-                        COALESCE(NULLIF(TRIM(e.middlename),''),''), ' ',
-                        COALESCE(e.lastname,'')
-                    )) AS full_name
-               FROM tbl_payroll_adjustments pa
-               LEFT JOIN tbl_employee_codes ec ON ec.ec_id = pa.ec_id
-               LEFT JOIN db_appraisal.tbl_employeelist e ON e.id = ec.employee_id
-               LEFT JOIN tbl_category_items ci ON ci.cat_item_id = pa.cat_item_id
-               LEFT JOIN tbl_gl_accounts ga ON ga.account_id = ci.account_id
-               LEFT JOIN tbl_category c ON c.category_id = ci.category_id
-              WHERE pa.summary_id = :sid
-              ORDER BY c.category_name ASC, pa.ec_id ASC"
+                    v.first_last_name,
+                    v.employee_name AS full_name
+               FROM vw_payroll_adjustments_enriched v
+               LEFT JOIN db_appraisal.tbl_employeelist e ON e.id = v.employee_id
+              WHERE v.summary_id = :sid
+              ORDER BY v.category_name ASC, v.ec_id ASC"
         );
         $stmt->bindValue(':sid', $summaryId, PDO::PARAM_INT);
         $stmt->execute();
@@ -1046,291 +956,18 @@ class PayrollReport extends Database
         return "'' AS employee_department,";
     }
 
-    /**
-     * Loads all active GL accounts joined with their latest category item.
-     */
-    private function loadGlMap(PDO $conn): array
-    {
-        $stmt = $conn->query(
-            "SELECT ga.account_id,
-                    ga.account_number,
-                    ga.account_name,
-                    ga.account_type,
-                    ga.spgl_indicator,
-                    ga.assignment,
-                    ga.reference_key,
-                    c.category_id,
-                    c.category_name
-               FROM tbl_gl_accounts ga
-               LEFT JOIN (
-                   SELECT ci1.*
-                     FROM tbl_category_items ci1
-                    INNER JOIN (
-                        SELECT account_id, MAX(cat_item_id) AS max_id
-                          FROM tbl_category_items
-                         GROUP BY account_id
-                    ) latest ON latest.max_id = ci1.cat_item_id
-               ) ci ON ci.account_id = ga.account_id
-               LEFT JOIN tbl_category c ON c.category_id = ci.category_id
-              WHERE ga.account_status = 1"
-        );
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
-    }
-
-    // ── Private: GL / account-type resolution ─────────────────────────────────
-
-    /**
-     * Searches the GL map for the first account whose category_name or
-     * account_name contains at least one include keyword and no exclude keyword.
-     */
-    private function findGlByCategory(array $glMap, array $include, array $exclude): ?array
-    {
-        foreach ($glMap as $gl) {
-            $hayRaw = strtoupper(
-                trim((string)($gl['category_name'] ?? '')) . ' ' .
-                trim((string)($gl['account_name']  ?? '')) . ' ' .
-                trim((string)($gl['reference_key'] ?? ''))
-            );
-            $hay = $this->normalizeSearchToken($hayRaw);
-
-            $hit = false;
-            foreach ($include as $kw) {
-                $kwNorm = $this->normalizeSearchToken($kw);
-                if ($kwNorm !== '' && strpos($hay, $kwNorm) !== false) { $hit = true; break; }
-            }
-            if (!$hit) continue;
-
-            foreach ($exclude as $kw) {
-                $kwNorm = $this->normalizeSearchToken($kw);
-                if ($kwNorm !== '' && strpos($hay, $kwNorm) !== false) { $hit = false; break; }
-            }
-            if ($hit) return $gl;
-        }
-        return null;
-    }
-
-    private function normalizeSearchToken(string $text): string
-    {
-        $up = strtoupper(trim($text));
-        return (string)preg_replace('/[^A-Z0-9]/', '', $up);
-    }
-
-    /**
-     * Determines SAP account type (S/D/K) from category name and GL assignment.
-     *
-     *   D = Customer (debit side: pay item, ATD/LBR, car insurance, HMO)
-     *   K = Vendor   (credit side: vale)
-     *   S = GL       (everything else)
-     *
-     * GL assignment field ("Customer" / "Vendor") is checked first as it is
-     * the most authoritative source.
-     */
-    private function resolveAccountType(string $categoryName, string $glAssignment, string $glAccountType = ''): string
-    {
-        $type = strtoupper(trim($glAccountType));
-        if (in_array($type, ['S', 'D', 'K'], true)) return $type;
-
-        $assign = strtoupper(trim($glAssignment));
-        if (in_array($assign, ['S', 'D', 'K'], true)) return $assign;
-        if (strpos($assign, 'CUSTOMER') !== false) return 'D';
-        if (strpos($assign, 'VENDOR')   !== false) return 'K';
-
-        $cat = strtoupper(trim($categoryName));
-        if (strpos($cat, 'PAY ITEM')      !== false) return 'D';
-        if (strpos($cat, 'PAYITEM')       !== false) return 'D';
-        if (strpos($cat, 'VALE')          !== false) return 'K';
-        if (strpos($cat, 'ATD')           !== false) return 'D';
-        if (strpos($cat, 'LBR')           !== false) return 'D';
-        if (strpos($cat, 'CAR INSURANCE') !== false) return 'D';
-        if (strpos($cat, 'CAR INS')       !== false) return 'D';
-        if (strpos($cat, 'HMO')           !== false) return 'D';
-
-        return 'S';
-    }
-
-    private function findGlByAccountNumber(array $glMap, string $accountNumber): ?array
-    {
-        $needle = trim($accountNumber);
-        if ($needle === '') return null;
-
-        foreach ($glMap as $gl) {
-            if (trim((string)($gl['account_number'] ?? '')) === $needle) {
-                return $gl;
-            }
-        }
-        return null;
-    }
-
-    private function isLoanDeductionCategory(string $categoryName): bool
-    {
-        $cat = strtoupper(trim($categoryName));
-        if ($cat === '') return false;
-        return strpos($cat, 'LOAN DEDUCTION') !== false
-            || strpos($cat, 'LOAN DEDUCTIONS') !== false
-            || strpos($cat, 'LOANS') !== false;
-    }
-
-    private function isOtherIncomeCategory(string $categoryName): bool
-    {
-        $cat = strtoupper(trim($categoryName));
-        if ($cat === '') return false;
-        return strpos($cat, 'OTHER INCOME') !== false;
-    }
-
-    // ── Private: row template ─────────────────────────────────────────────────
-
-    private function blankRow(): array
-    {
-        $row = [];
-        foreach (self::EXPORT_KEYS as $k) $row[$k] = '';
-        $row['_type']        = 'line_row';
-        $row['_group_label'] = '';
-        $row['_style_tag']   = '';
-        return $row;
-    }
-
-    // ── Private: classification expansion ────────────────────────────────────
-
-    /**
-     * Format a "MM/DD/YYYY" doc_date into "MMM DD" for the TEXT FTP suffix.
-     * Example: "10/30/2025" → "OCT 30"
-     */
-    private function formatPayoutDate(string $docDate): string
-    {
-        $months = [
-            '01'=>'JAN','02'=>'FEB','03'=>'MAR','04'=>'APR',
-            '05'=>'MAY','06'=>'JUN','07'=>'JUL','08'=>'AUG',
-            '09'=>'SEP','10'=>'OCT','11'=>'NOV','12'=>'DEC',
-        ];
-        $parts = explode('/', $docDate);
-        if (count($parts) < 2) return $docDate;
-        $mon = $months[str_pad($parts[0], 2, '0', STR_PAD_LEFT)] ?? $parts[0];
-        $day = ltrim($parts[1], '0') ?: '0';
-        return "{$mon} {$day}";
-    }
-
-    private function buildPostingText(string $periodCover, string $docDate): string
-    {
-        $cover = strtoupper(trim(str_replace(',', '', $periodCover)));
-        if ($cover === '') $cover = strtoupper($this->formatPayoutDate($docDate));
-        $payoutDateText = $this->formatPayoutDate($docDate);
-        return "SALARY FTP {$cover} | {$payoutDateText} PAYOUT";
-    }
-
-    private function expandClassification(string $classification): string
-    {
-        $map = [
-            'WHSE'      => 'WAREHOUSE', 'WH'    => 'WAREHOUSE',
-            'WRHS'      => 'WAREHOUSE', 'MGR'   => 'MANAGER',
-            'MNGR'      => 'MANAGER',   'MGMT'  => 'MANAGER',
-            'PRO'       => 'PROMO',     'OFC'   => 'OFFICE',
-            'OFF'       => 'OFFICE',    'OFFICE' => 'OFFICE',
-            'MANAGER'   => 'MANAGER',   'WAREHOUSE' => 'WAREHOUSE',
-            'PROMO'     => 'PROMO',
-        ];
-        return $map[strtoupper(trim($classification))] ?? strtoupper(trim($classification));
-    }
-
-    // ── Private: counter resolution ───────────────────────────────────────────
-
-    private function resolveCounter(int $companyCodeId, bool $is1st, string $classification, PDO $conn): string
-    {
-        if ($companyCodeId <= 0) return '';
-
-        $classification = $this->expandClassification($classification);
-        $periodKw       = $is1st ? '1ST' : '2ND';
-        $baseWhere      = "WHERE company_code_id = :cid";
-
-        // Strategy 1 & 2: company + period + classification (with/without status filter)
-        if ($classification !== '') {
-            foreach ([true, false] as $activeOnly) {
-                $sql = "SELECT counter_code FROM tbl_counter {$baseWhere}
-                          AND UPPER(counter_name) LIKE :period
-                          AND UPPER(counter_name) LIKE :class"
-                     . ($activeOnly ? " AND counter_status = 1" : "")
-                     . " ORDER BY counter_code ASC LIMIT 1";
-                $stmt = $conn->prepare($sql);
-                $stmt->bindValue(':cid',    $companyCodeId, PDO::PARAM_INT);
-                $stmt->bindValue(':period', "%{$periodKw}%");
-                $stmt->bindValue(':class',  "%{$classification}%");
-                $stmt->execute();
-                $val = $stmt->fetchColumn();
-                if ($val !== false) return (string)$val;
-            }
-
-            // Strategy 3: company + classification only
-            $stmt = $conn->prepare(
-                "SELECT counter_code FROM tbl_counter {$baseWhere}
-                   AND UPPER(counter_name) LIKE :class
-                 ORDER BY counter_code ASC LIMIT 1"
-            );
-            $stmt->bindValue(':cid',   $companyCodeId, PDO::PARAM_INT);
-            $stmt->bindValue(':class', "%{$classification}%");
-            $stmt->execute();
-            $val = $stmt->fetchColumn();
-            if ($val !== false) return (string)$val;
-        }
-
-        // Strategy 4: company + period only
-        $stmt = $conn->prepare(
-            "SELECT counter_code FROM tbl_counter {$baseWhere}
-               AND UPPER(counter_name) LIKE :period
-             ORDER BY counter_code ASC LIMIT 1"
-        );
-        $stmt->bindValue(':cid',    $companyCodeId, PDO::PARAM_INT);
-        $stmt->bindValue(':period', "%{$periodKw}%");
-        $stmt->execute();
-        $val = $stmt->fetchColumn();
-        return $val !== false ? (string)$val : '';
-    }
-
-    // ── Private: date helpers ─────────────────────────────────────────────────
-
-    private function is1stPeriod(string $text): bool
-    {
-        return stripos($text, '1ST') !== false
-            || preg_match('/-\s*1\b/', $text) === 1
-            || preg_match('/\bPERIOD\s+1\b/i', $text) === 1;
-    }
-
-    private function extractMonthNumber(string $text): int
-    {
-        $upper = strtoupper($text);
-        $map   = [
-            'JANUARY'  => 1,  'FEBRUARY'  => 2,  'MARCH'    => 3,
-            'APRIL'    => 4,  'MAY'       => 5,  'JUNE'     => 6,
-            'JULY'     => 7,  'AUGUST'    => 8,  'SEPTEMBER'=> 9,
-            'OCTOBER'  => 10, 'NOVEMBER'  => 11, 'DECEMBER' => 12,
-            'JAN'      => 1,  'FEB'       => 2,  'MAR'      => 3,
-            'APR'      => 4,  'JUN'       => 6,  'JUL'      => 7,
-            'AUG'      => 8,  'SEP'       => 9,  'OCT'      => 10,
-            'NOV'      => 11, 'DEC'       => 12,
-        ];
-        foreach ($map as $name => $num) {
-            if (strpos($upper, $name) !== false) return $num;
-        }
-        return 0;
-    }
-
-    private function extractYear(string $text): int
-    {
-        if (preg_match('/\b(20\d{2})\b/', $text, $m)) return (int)$m[1];
-        return (int)date('Y');
-    }
-
-    // ── Debug helper ──────────────────────────────────────────────────────────
+    // -- Debug helper ----------------------------------------------------------
 
     public function getDebugInfo(int $summaryId): array
     {
         $conn = $this->connect();
 
         $stmt = $conn->prepare(
-            "SELECT ps.summary_id, ps.month_period, ps.period_cover,
-                    ps.payroll_classification,
-                    cc.company_code, cc.code_id AS company_code_id
-               FROM tbl_payroll_summary ps
-               LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
-              WHERE ps.summary_id = :id"
+            "SELECT summary_id, month_period, period_cover,
+                    payroll_classification,
+                    company_code, company_code_id
+               FROM vw_payroll_summary
+              WHERE summary_id = :id"
         );
         $stmt->bindValue(':id', $summaryId, PDO::PARAM_INT);
         $stmt->execute();
@@ -1340,13 +977,13 @@ class PayrollReport extends Database
         $monthPeriod       = strtoupper(trim((string)($summary['month_period']           ?? '')));
         $periodCover       = strtoupper(trim((string)($summary['period_cover']           ?? '')));
         $classificationRaw = strtoupper(trim((string)($summary['payroll_classification'] ?? '')));
-        $classification    = $this->expandClassification($classificationRaw);
+        $classification    = PayrollReportPeriod::expandClassification($classificationRaw);
         $companyCodeId     = (int)($summary['company_code_id'] ?? 0);
-        $is1st             = $this->is1stPeriod($monthPeriod);
+        $is1st             = PayrollReportPeriod::is1stPeriod($monthPeriod);
 
         $stmt2 = $conn->prepare(
             "SELECT counter_id, counter_code, counter_name, company_code_id, counter_status
-               FROM tbl_counter WHERE company_code_id = :cid ORDER BY counter_code ASC"
+               FROM vw_counter WHERE company_code_id = :cid ORDER BY counter_code ASC"
         );
         $stmt2->bindValue(':cid', $companyCodeId, PDO::PARAM_INT);
         $stmt2->execute();
@@ -1363,7 +1000,7 @@ class PayrollReport extends Database
                 'company_code_id'     => $companyCodeId,
             ],
             'counters_for_company' => $stmt2->fetchAll(PDO::FETCH_ASSOC),
-            'resolved_counter'     => $this->resolveCounter($companyCodeId, $is1st, $classification, $conn),
+            'resolved_counter'     => PayrollReportCounter::resolve($companyCodeId, $is1st, $classification, $conn),
         ];
     }
 }

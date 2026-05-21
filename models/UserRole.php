@@ -8,10 +8,15 @@ require_once __DIR__ . '/../core/Database.php';
  */
 class UserRole extends Database
 {
+    private static $schemaEnsured = false;
+
     public function __construct()
     {
         parent::__construct();
-        $this->ensureTable();
+        if (!self::$schemaEnsured) {
+            self::$schemaEnsured = true;
+            $this->ensureTable();
+        }
     }
 
     private function ensureTable(): void
@@ -49,7 +54,7 @@ class UserRole extends Database
     {
         try {
             $stmt = $this->connect()->query(
-                'SELECT role_id, role_name FROM tbl_user_roles WHERE role_status = 1 ORDER BY role_id ASC'
+                'SELECT role_id, role_name FROM vw_user_roles_active ORDER BY role_id ASC'
             );
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
             foreach ($rows as &$row) {
@@ -70,7 +75,7 @@ class UserRole extends Database
         }
         try {
             $stmt = $this->connect()->prepare(
-                'SELECT 1 FROM tbl_user_roles WHERE role_id = ? AND role_status = 1'
+                'SELECT 1 FROM vw_user_roles_active WHERE role_id = ?'
             );
             $stmt->execute([$roleId]);
             return (bool)$stmt->fetchColumn();

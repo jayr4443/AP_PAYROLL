@@ -7,17 +7,16 @@ class PayrollSummary extends Database
     {
         $conn = $this->connect();
         $stmt = $conn->prepare(
-            "SELECT ps.summary_id,
-                    ps.month_period,
-                    ps.period_cover,
-                    ps.payroll_classification,
-                    ps.run_type,
-                    ps.uploaded_at,
-                    cc.company_name,
-                    cc.company_code
-               FROM tbl_payroll_summary ps
-               LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
-              ORDER BY ps.uploaded_at DESC"
+            "SELECT summary_id,
+                    month_period,
+                    period_cover,
+                    payroll_classification,
+                    run_type,
+                    uploaded_at,
+                    company_name,
+                    company_code
+               FROM vw_payroll_summary
+              ORDER BY uploaded_at DESC"
         );
         $stmt->execute();
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -27,18 +26,17 @@ class PayrollSummary extends Database
     {
         $conn = $this->connect();
         $stmt = $conn->prepare(
-            "SELECT ps.summary_id,
-                    ps.company_code_id,
-                    ps.month_period,
-                    ps.period_cover,
-                    ps.payroll_classification,
-                    ps.run_type,
-                    ps.uploaded_at,
-                    cc.company_name,
-                    cc.company_code
-               FROM tbl_payroll_summary ps
-               LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
-              WHERE ps.summary_id = :id"
+            "SELECT summary_id,
+                    company_code_id,
+                    month_period,
+                    period_cover,
+                    payroll_classification,
+                    run_type,
+                    uploaded_at,
+                    company_name,
+                    company_code
+               FROM vw_payroll_summary
+              WHERE summary_id = :id"
         );
         $stmt->bindValue(':id', $summaryId, PDO::PARAM_INT);
         $stmt->execute();

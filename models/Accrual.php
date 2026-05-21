@@ -11,16 +11,15 @@ class Accrual extends PayrollReport
         $placeholders = implode(',', array_fill(0, count($summaryIds), '?'));
 
         $stmt = $conn->prepare(
-            "SELECT ps.summary_id,
-                    ps.month_period,
-                    ps.period_cover,
-                    ps.payroll_classification,
-                    cc.company_code,
-                    cc.code_id AS company_code_id
-               FROM tbl_payroll_summary ps
-               LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
-              WHERE ps.summary_id IN ({$placeholders})
-              ORDER BY ps.uploaded_at ASC"
+            "SELECT summary_id,
+                    month_period,
+                    period_cover,
+                    payroll_classification,
+                    company_code,
+                    company_code_id
+               FROM vw_payroll_summary
+              WHERE summary_id IN ({$placeholders})
+              ORDER BY uploaded_at ASC"
         );
         $stmt->execute(array_values($summaryIds));
 
@@ -119,14 +118,13 @@ class Accrual extends PayrollReport
     private function loadDetailRows(int $summaryId, PDO $conn): array
     {
         $stmt = $conn->prepare(
-            "SELECT pd.detail_id,
-                    pd.overtime,
-                    pd.gross_income,
-                    COALESCE(vw.cost_center, '') AS cost_center
-               FROM tbl_payroll_details pd
-               LEFT JOIN vw_cost_center vw ON vw.cc_id = pd.cc_id
-              WHERE pd.summary_id = :summary_id
-              ORDER BY pd.detail_id ASC"
+            "SELECT detail_id,
+                    overtime,
+                    gross_income,
+                    COALESCE(cost_center, '') AS cost_center
+               FROM vw_payroll_details_enriched
+              WHERE summary_id = :summary_id
+              ORDER BY detail_id ASC"
         );
         $stmt->bindValue(':summary_id', $summaryId, PDO::PARAM_INT);
         $stmt->execute();

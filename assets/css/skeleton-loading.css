@@ -1,0 +1,182 @@
+/**
+ * Global skeleton loading — page boot, DataTables first fetch, reusable blocks.
+ */
+@keyframes ap-sk-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.ap-sk-base {
+  border-radius: 0.375rem;
+  background: linear-gradient(
+    90deg,
+    rgba(var(--bs-body-color-rgb, 56, 69, 81), 0.08) 0%,
+    rgba(var(--bs-body-color-rgb, 56, 69, 81), 0.14) 50%,
+    rgba(var(--bs-body-color-rgb, 56, 69, 81), 0.08) 100%
+  );
+  background-size: 200% 100%;
+  animation: ap-sk-shimmer 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-sk-base {
+    animation: none;
+    background: rgba(var(--bs-body-color-rgb, 56, 69, 81), 0.1);
+  }
+}
+
+.ap-sk-line {
+  height: 0.65rem;
+  border-radius: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.ap-sk-line:last-child {
+  margin-bottom: 0;
+}
+
+.ap-sk-line--lg {
+  height: 0.95rem;
+}
+
+.ap-sk-line--sm {
+  height: 0.45rem;
+  margin-bottom: 0.35rem;
+}
+
+.ap-sk-pill {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.375rem;
+  flex-shrink: 0;
+}
+
+.ap-sk-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.ap-sk-row:last-child {
+  margin-bottom: 0;
+}
+
+.ap-sk-lines {
+  flex: 1;
+  min-width: 0;
+}
+
+.ap-sk-card {
+  border: 1px solid rgba(var(--bs-body-color-rgb, 56, 69, 81), 0.08);
+  background: rgba(var(--bs-body-color-rgb, 56, 69, 81), 0.02);
+}
+
+.ap-sk-w-55 { width: 55% !important; max-width: 320px; }
+.ap-sk-w-60 { width: 60% !important; }
+.ap-sk-w-70 { width: 70% !important; }
+.ap-sk-w-75 { width: 75% !important; }
+.ap-sk-w-80 { width: 80% !important; }
+.ap-sk-w-85 { width: 85% !important; }
+.ap-sk-w-90 { width: 90% !important; }
+
+/* ── Page boot (layout) ─────────────────────────────────────────────────── */
+.ap-page-shell {
+  position: relative;
+  min-height: 42vh;
+}
+
+.ap-page-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  padding: 0;
+  background: var(--bs-body-bg, #f5f5f9);
+  transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+
+.ap-page-skeleton.ap-page-skeleton--out {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.ap-page-skeleton--hide {
+  display: none !important;
+}
+
+/* ── DataTables first-load overlay ───────────────────────────────────────── */
+.ap-sk-dt-host.is-loading .dataTables_processing {
+  display: none !important;
+}
+
+.ap-dt-skeleton-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 1.25rem 1rem;
+  background: var(--bs-body-bg, #f5f5f9);
+  box-shadow: inset 0 0 0 1px rgba(var(--bs-body-color-rgb, 56, 69, 81), 0.06);
+  backdrop-filter: blur(1px);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  pointer-events: none;
+}
+
+.ap-dt-skeleton-overlay.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ap-dt-skeleton-inner {
+  width: 100%;
+  max-width: 640px;
+}
+
+/* ── List skeleton (off-canvas run list, etc.) ─────────────────────────────── */
+.ap-sk-run-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.ap-sk-run-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid rgba(var(--bs-body-color-rgb, 56, 69, 81), 0.08);
+  border-radius: 0.375rem;
+  background: rgba(var(--bs-body-color-rgb, 56, 69, 81), 0.02);
+}
+
+.ap-sk-panel {
+  max-width: 520px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* ── Modal / preview table placeholder blocks ───────────────────────────── */
+.ap-sk-modal-block {
+  padding: 2rem 1.5rem;
+  max-width: 420px;
+  margin: 0 auto;
+}
+
+.ap-sk-table-fake {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 1.25rem;
+}
+
+.ap-sk-table-fake .ap-sk-line {
+  margin-bottom: 0;
+}

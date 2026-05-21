@@ -1,6 +1,7 @@
 <?php
 require_once 'core/Database.php';
 require_once 'core/AccessControl.php';
+require_once __DIR__ . '/../core/LdapSettings.php';
 require_once 'models/UserAccess.php';
 
 class Login extends Database
@@ -19,7 +20,7 @@ class Login extends Database
             return ['status' => 'error', 'message' => 'LDAP extension is not enabled on the server.'];
         }
 
-        $ldap = @ldap_connect('CBKHIAD.cbkhi.group.local');
+        $ldap = @ldap_connect(LdapSettings::host());
         if (!$ldap) {
             return ['status' => 'error', 'message' => 'Unable to connect to LDAP server.'];
         }
@@ -27,7 +28,7 @@ class Login extends Database
         ldap_set_option($ldap, LDAP_OPT_PROTOCOL_VERSION, 3);
         ldap_set_option($ldap, LDAP_OPT_REFERRALS, 0);
 
-        $bound = @ldap_bind($ldap, $username . '@cbkhi.group.local', $password);
+        $bound = @ldap_bind($ldap, LdapSettings::interactiveBindDn($username), $password);
 
         if (!$bound) {
             $error = ldap_error($ldap);
@@ -44,7 +45,7 @@ class Login extends Database
         $safeUsername = preg_replace('/[^A-Z0-9._-]/i', '', $username);
         $search = @ldap_search(
             $ldap,
-            'DC=cbkhi,DC=group,DC=local',
+            LdapSettings::baseDn(),
             '(sAMAccountName=' . $safeUsername . ')',
             ['mail', 'sAMAccountName']
         );
@@ -72,22 +73,17 @@ class Login extends Database
         // ── 3. Look up employee in PMS database ──────────────────────────────
         try {
             $conn2 = $this->connect2();
-            $stmt  = $conn2->prepare(
-                "SELECT e.id, e.empid, e.firstname, e.middlename, e.lastname,
-                        e.deptid, e.posid, d.department
-                   FROM tbl_employeelist e
-                   LEFT JOIN tbl_department d ON d.id = e.deptid
-                  WHERE e.email = :email
-                  LIMIT 1"
-            );
-            $stmt->execute(['email' => $ldapEmail]);
-            $employee = $stmt->fetch(PDO::FETCH_ASSOC);
+            $employee = $this->findEmployeelistRowForLdapUser($conn2, $ldapEmail, $ldapUsername);
         } catch (Throwable $e) {
             return ['status' => 'error', 'message' => 'Employee lookup failed: ' . $e->getMessage()];
         }
 
         if (!$employee) {
-            return ['status' => 'error', 'message' => 'No employee record found for your account email (' . $ldapEmail . ').'];
+            return [
+                'status'  => 'error',
+                'message' => 'No employee record found for your LDAP account (mail: ' . $ldapEmail . ', username: ' . $ldapUsername . '). '
+                    . 'Your PMS row must match LDAP mail or employee ID.',
+            ];
         }
 
         // ── 4. Check User Access maintenance ────────────────────────────────
@@ -120,6 +116,20 @@ class Login extends Database
             ];
         }
 
+        // ── 4b. Keep PMS email aligned with LDAP (used by payroll notification recipients, etc.) ──
+        try {
+            $connSync = $this->connect2();
+            $syncStmt = $connSync->prepare(
+                'UPDATE tbl_employeelist SET email = :mail WHERE id = :id'
+            );
+            $syncStmt->execute([
+                'mail' => $ldapEmail,
+                'id'   => (int)($employee['id'] ?? 0),
+            ]);
+        } catch (Throwable $e) {
+            error_log('[Login::authenticate] LDAP→PMS email sync failed: ' . $e->getMessage());
+        }
+
         // ── 5. Build session payload ─────────────────────────────────────────
         $fullname = trim(implode(' ', array_filter([
             $employee['firstname'] ?? '',
@@ -149,6 +159,14 @@ class Login extends Database
 
         if (session_status() === PHP_SESSION_ACTIVE) {
             $_SESSION['user'] = $payload;
+        }
+
+        if (!empty($_SESSION['post_login_redirect']) && is_string($_SESSION['post_login_redirect'])) {
+            $payload['redirect'] = $_SESSION['post_login_redirect'];
+            unset($_SESSION['post_login_redirect']);
+        } else {
+            $landingController   = AccessControl::getLandingController($payload);
+            $payload['redirect'] = 'index.php?controller=' . $landingController;
         }
 
         return [
@@ -197,6 +215,41 @@ class Login extends Database
             'role_id' => $roleId,
             'roles'   => array_values(array_unique($roles)),
         ];
+    }
+
+    /**
+     * Resolve tbl_employeelist row for this LDAP user: match mailbox first, then empid ≈ sAMAccountName.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function findEmployeelistRowForLdapUser(PDO $conn2, string $ldapEmail, string $ldapUsername): ?array
+    {
+        $baseSql = 'SELECT e.id, e.empid, e.firstname, e.middlename, e.lastname,
+                           e.deptid, e.posid, d.department
+                      FROM tbl_employeelist e
+                      LEFT JOIN tbl_department d ON d.id = e.deptid';
+
+        $stmt = $conn2->prepare(
+            $baseSql . ' WHERE TRIM(LOWER(e.email)) = TRIM(LOWER(:email)) LIMIT 1'
+        );
+        $stmt->execute(['email' => $ldapEmail]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            return $row;
+        }
+
+        $sam = trim($ldapUsername);
+        if ($sam === '') {
+            return null;
+        }
+
+        $stmt = $conn2->prepare(
+            $baseSql . ' WHERE TRIM(LOWER(e.empid)) = TRIM(LOWER(:empid)) LIMIT 1'
+        );
+        $stmt->execute(['empid' => $sam]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return $row ?: null;
     }
 }
 ?>

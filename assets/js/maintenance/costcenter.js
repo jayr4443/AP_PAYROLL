@@ -75,14 +75,14 @@ $(document).ready(function () {
         });
     }
 
-    loadCostCenterTable();
-    initCcGridActionButtons();
+    if ($('#costCenterTable').length) {
+        loadCostCenterTable();
 
-    $('#ccStatusFilter').on('change', function () {
-        if (costCenterTable) costCenterTable.ajax.reload(null, true);
-    });
+        $('#ccStatusFilter').on('change', function () {
+            if (costCenterTable) costCenterTable.ajax.reload(null, true);
+        });
 
-    $('#btnExport').on('click', function () {
+        $('#btnExport').on('click', function () {
         const rows = [['Cost Center', 'Department/Store', 'Type', 'Company'].join(',')];
         costCenterTable.rows({ search: 'applied' }).data().each(function (row) {
             const owner   = row.department || row.store_name || '';
@@ -102,7 +102,11 @@ $(document).ready(function () {
         a.href = url; a.download = 'cost_centers.csv'; a.click();
         URL.revokeObjectURL(url);
         showToast('success', 'CSV exported.');
-    });
+        });
+    }
+    if (document.getElementById('btnClearAll')) {
+        initCcGridActionButtons();
+    }
 
     /* ════════════════════════════════
        STORE TABLE
@@ -147,12 +151,14 @@ $(document).ready(function () {
         });
     }
 
-    loadStoreTable();
-    initStoreGridActionButtons();
+    if ($('#storeTable').length) {
+        loadStoreTable();
+        initStoreGridActionButtons();
 
-    $('#storeStatusFilter').on('change', function () {
-        if (storeTable) storeTable.ajax.reload(null, true);
-    });
+        $('#storeStatusFilter').on('change', function () {
+            if (storeTable) storeTable.ajax.reload(null, true);
+        });
+    }
 
     /* ════════════════════════════════
        ADD COST CENTER MODAL — Grid
@@ -161,9 +167,22 @@ $(document).ready(function () {
     $('#addCostCenterModal').on('show.bs.modal', function () {
         hideGridError();
         resetCcDeleteUndoState();
+        const pf = window.__ccAddModalPrefill || {};
+        window.__ccAddModalPrefill = null;
         loadDropdownOptions().then(function () {
             clearGrid();
-            addGridRow();
+            let deptVal = '';
+            const deptLabel = (pf.departmentLabel || '').trim();
+            if (deptLabel) {
+                const needle = deptLabel.toLowerCase();
+                deptStoreOptions.forEach(function (o) {
+                    if (o.group === 'Department' && String(o.label).trim().toLowerCase() === needle) {
+                        deptVal = o.val;
+                    }
+                });
+            }
+            const cid = pf.companyCodeId != null && pf.companyCodeId !== '' ? String(pf.companyCodeId) : '';
+            addGridRow('', deptVal, cid);
             updateGridCount();
         }).catch(function () {
             showGridError('Failed to load dropdown options. Please close and try again.');
@@ -638,7 +657,10 @@ $(document).ready(function () {
                         dataType:    'json'
                     }).done(function (resp) {
                         if (resp && resp.status === 'success') {
-                            loadCostCenterTable();
+                            if ($('#costCenterTable').length) {
+                                loadCostCenterTable();
+                            }
+                            document.dispatchEvent(new CustomEvent('ap_payroll:cost_centers_saved'));
                             showToast('success', resp.message);
                         } else {
                             showToast('error', (resp && resp.message) ? resp.message : 'Save failed.');
@@ -1424,4 +1446,14 @@ $(document).ready(function () {
         if (!sel.rangeCount) return false;
         return sel.getRangeAt(0).startOffset === 0;
     }
+
+    /**
+     * Open Add Cost Center modal (e.g. from Payroll Report). Optional prefill: department label + company_code_id.
+     */
+    window.openAddCostCenterModal = function (prefill) {
+        window.__ccAddModalPrefill = prefill || {};
+        const el = document.getElementById('addCostCenterModal');
+        if (!el) return;
+        bootstrap.Modal.getOrCreateInstance(el).show();
+    };
 });

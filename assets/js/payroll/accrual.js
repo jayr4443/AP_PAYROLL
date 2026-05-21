@@ -1,15 +1,15 @@
 $(document).ready(function () {
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        STATE
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     let summaryTable   = null;
     let selectedIds    = [];      // summary_id array of checked rows
     let lastReportRows = [];      // last generated rows (for export reference)
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        STEP HELPERS
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     function setStep(num) {
         for (let i = 1; i <= 3; i++) {
             const $step = $('#step' + i);
@@ -30,9 +30,9 @@ $(document).ready(function () {
         }
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        LOAD SUMMARIES
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     function loadSummaries() {
         $.ajax({
             url:  '../../index.php?controller=Accrual&action=getSummaries',
@@ -50,9 +50,9 @@ $(document).ready(function () {
         });
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        SUMMARY DATATABLE
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     function buildSummaryTable(data) {
         if ($.fn.DataTable.isDataTable('#summaryTable')) {
             $('#summaryTable').DataTable().destroy();
@@ -74,14 +74,14 @@ $(document).ready(function () {
                                        data-id="${row.summary_id}">`;
                     }
                 },
-                { data: 'company_name',           defaultContent: '—' },
-                { data: 'month_period',            defaultContent: '—' },
-                { data: 'period_cover',            defaultContent: '—' },
+                { data: 'company_name',           defaultContent: '�' },
+                { data: 'month_period',            defaultContent: '�' },
+                { data: 'period_cover',            defaultContent: '�' },
                 {
                     data: 'payroll_classification',
-                    defaultContent: '—',
+                    defaultContent: '�',
                     render: function (val) {
-                        if (!val) return '—';
+                        if (!val) return '�';
                         const colMap = {
                             'OFFICE':    'bg-label-primary',
                             'WAREHOUSE': 'bg-label-warning',
@@ -92,12 +92,12 @@ $(document).ready(function () {
                         return `<span class="badge ${cls} rounded-pill">${val}</span>`;
                     }
                 },
-                { data: 'run_type',    defaultContent: '—' },
+                { data: 'run_type',    defaultContent: '�' },
                 {
                     data: 'uploaded_at',
-                    defaultContent: '—',
+                    defaultContent: '�',
                     render: function (val) {
-                        if (!val) return '—';
+                        if (!val) return '�';
                         const d = new Date(val);
                         return isNaN(d) ? val : d.toLocaleString('en-PH', {
                             year: 'numeric', month: 'short', day: '2-digit',
@@ -118,9 +118,9 @@ $(document).ready(function () {
         setStep(1);
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        CHECKBOX LOGIC
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     // Row checkbox toggle
     $('#summaryTable').on('change', '.row-cb', function () {
         const id  = parseInt($(this).data('id'), 10);
@@ -173,14 +173,14 @@ $(document).ready(function () {
         $('#previewUploadBtn').prop('disabled', count !== 1);
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        DEBUG COUNTER
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     $('#debugBtn').on('click', function () {
         if (selectedIds.length === 0) return;
         const id = selectedIds[0];
 
-        $('#debugContent').html('<div class="text-center py-4 text-muted"><i class="bx bx-loader-alt bx-spin me-1"></i> Loading…</div>');
+        $('#debugContent').html('<div class="text-center py-4 text-muted"><i class="bx bx-loader-alt bx-spin me-1"></i> Loading�</div>');
         new bootstrap.Modal(document.getElementById('debugModal')).show();
 
         $.ajax({
@@ -238,8 +238,8 @@ $(document).ready(function () {
           <h6 class="text-uppercase fw-bold text-muted mb-2" style="font-size:.6875rem;letter-spacing:.04em;">Summary (DB values)</h6>
           <table class="table table-sm table-bordered mb-3" style="font-size:.8125rem;">
             <tbody>
-              <tr><th style="width:40%">month_period</th><td><code>${summary.month_period || '—'}</code></td></tr>
-              <tr><th>period_cover</th><td><code>${summary.period_cover || '—'}</code></td></tr>
+              <tr><th style="width:40%">month_period</th><td><code>${summary.month_period || '�'}</code></td></tr>
+              <tr><th>period_cover</th><td><code>${summary.period_cover || '�'}</code></td></tr>
               <tr><th>payroll_classification</th><td><code>${summary.payroll_classification || '<em class="text-danger">EMPTY</em>'}</code></td></tr>
               <tr><th>company_code_id (FK)</th><td><code>${derived.company_code_id}</code></td></tr>
             </tbody>
@@ -250,7 +250,7 @@ $(document).ready(function () {
             <tbody>
               <tr><th style="width:40%">Period detected</th><td>${badge(derived.is_1st_period ? '1ST period' : '2ND period', true)} &nbsp; keyword: <code>${derived.period_keyword}</code></td></tr>
               <tr>
-                <th>Classification (raw → expanded)</th>
+                <th>Classification (raw ? expanded)</th>
                 <td>
                   ${derived.classification_raw ? '<code>' + derived.classification_raw + '</code>' : badge('EMPTY', false)}
                   ${(derived.classification_raw && derived.classification_raw !== derived.classification_used)
@@ -275,7 +275,7 @@ $(document).ready(function () {
             counters.forEach(function (c) {
                 const name       = (c.counter_name || '').toUpperCase();
                 const periodHit  = name.includes(derived.period_keyword);
-                const classHit   = derived.classification_used ? name.includes(derived.classification_used) : '—';
+                const classHit   = derived.classification_used ? name.includes(derived.classification_used) : '�';
                 const statusOk   = String(c.counter_status) === '1';
                 html += `<tr>
                   <td><code>${c.counter_code}</code></td>
@@ -298,9 +298,9 @@ $(document).ready(function () {
         $('#debugContent').html(html);
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        GENERATE REPORT
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     $('#generateBtn').on('click', function () {
         if (selectedIds.length === 0) return;
         const ids = selectedIds.slice();
@@ -332,7 +332,15 @@ $(document).ready(function () {
                 $('#previewLoading').addClass('d-none');
 
                 if (res.status !== 'success') {
-                    showToast('error', res.message || 'Failed to generate accrual report.');
+                    const lines = res.detail_lines;
+                    if (Array.isArray(lines) && lines.length) {
+                        showToast('error', res.message || 'Failed to generate accrual report.', {
+                            detailLines: lines,
+                            detailTitle: 'Cost center required'
+                        });
+                    } else {
+                        showToast('error', res.message || 'Failed to generate accrual report.');
+                    }
                     setStep(1);
                     return;
                 }
@@ -357,9 +365,9 @@ $(document).ready(function () {
         });
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        RENDER PREVIEW TABLE
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     const COLS = [
         'counter', 'doc_date', 'posting_date', 'doc_type', 'period',
         'co_code', 'currency', 'reference', 'doc_header_text',
@@ -380,7 +388,7 @@ $(document).ready(function () {
                 const val = row[key] ?? '';
                 const $td = $('<td>');
                 if (val === '') {
-                    $td.addClass('td-blank').text('—');
+                    $td.addClass('td-blank').text('�');
                 } else {
                     $td.text(val);
                 }
@@ -394,7 +402,7 @@ $(document).ready(function () {
             month: 'short', day: '2-digit', year: 'numeric',
             hour: '2-digit', minute: '2-digit'
         });
-        $('#previewMeta').text(`${rows.length} row(s) generated · ${now}`);
+        $('#previewMeta').text(`${rows.length} row(s) generated � ${now}`);
 
         // Store selected IDs for export
         $('#exportIds').val(ids.join(','));
@@ -408,18 +416,18 @@ $(document).ready(function () {
         const register = data.register || [];
         const deductions = data.deductions || [];
 
-        $('#upCompany').text(h.company_name || '—');
-        $('#upMonthPeriod').text(h.month_period || '—');
-        $('#upPeriodCover').text(h.period_cover || '—');
-        $('#upClass').text(h.payroll_classification || '—');
-        $('#upRunType').text(h.run_type || '—');
+        $('#upCompany').text(h.company_name || '�');
+        $('#upMonthPeriod').text(h.month_period || '�');
+        $('#upPeriodCover').text(h.period_cover || '�');
+        $('#upClass').text(h.payroll_classification || '�');
+        $('#upRunType').text(h.run_type || '�');
 
         const $reg = $('#uploadedRegisterBody').empty();
         register.forEach(function (r) {
             $reg.append(`
               <tr>
-                <td>${r.department || '—'}</td>
-                <td>${r.cost_center || '—'}</td>
+                <td>${r.department || '�'}</td>
+                <td>${r.cost_center || '�'}</td>
                 <td class="text-center">${r.manning ?? 0}</td>
                 <td class="text-end">${(parseFloat(r.gross_income || 0)).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
                 <td class="text-end">${(parseFloat(r.total_deductions || 0)).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
@@ -440,10 +448,10 @@ $(document).ready(function () {
             }).join('');
             $ded.append(`
               <tr>
-                <td>${d.employee_id || '—'}</td>
-                <td>${d.employee_name || '—'}</td>
+                <td>${d.employee_id || '�'}</td>
+                <td>${d.employee_name || '�'}</td>
                 <td class="text-end">${(parseFloat(d.total_deductions || 0)).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
-                <td style="min-width:280px">${sub || '<span class="text-muted">—</span>'}</td>
+                <td style="min-width:280px">${sub || '<span class="text-muted">�</span>'}</td>
               </tr>
             `);
         });
@@ -452,9 +460,9 @@ $(document).ready(function () {
         }
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        EXPORT
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     $('#exportBtn').on('click', function () {
         const ids = $('#exportIds').val();
         if (!ids) {
@@ -472,13 +480,13 @@ $(document).ready(function () {
         });
     });
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        RESET
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     $('#resetBtn').on('click', function () {
         $('#previewSection').hide();
         $('#previewBody').empty();
-        $('#previewMeta').text('—');
+        $('#previewMeta').text('�');
         lastReportRows = [];
         selectedIds    = [];
         $('#exportIds').val('');
@@ -491,8 +499,8 @@ $(document).ready(function () {
         $('html, body').animate({ scrollTop: 0 }, 300);
     });
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        INIT
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     loadSummaries();
 });

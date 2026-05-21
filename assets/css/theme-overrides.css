@@ -1,0 +1,401 @@
+/**
+ * Global theme tokens — loaded after vendor core / theme-default.
+ */
+:root {
+  --bs-font-sans-serif: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Oxygen", "Ubuntu", "Cantarell", "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
+  --bs-menu-color: #384551;
+  --bs-heading-color: #384551;
+  --bs-body-color: #384551;
+  --bs-body-color-rgb: 56, 69, 81;
+  /* Tables & interactive list text (Bootstrap uses these on .table) */
+  --bs-table-color: #384551;
+  --bs-table-striped-color: #384551;
+  --bs-table-active-color: #384551;
+  --bs-table-hover-color: #384551;
+}
+
+body {
+  font-family: var(--bs-body-font-family);
+  color: var(--bs-body-color);
+}
+
+/* -- App shell: one text color everywhere content is shown -- */
+.layout-wrapper {
+  color: var(--bs-body-color);
+}
+
+.layout-page,
+.content-wrapper,
+.container-xxl.flex-grow-1.container-p-y {
+  color: var(--bs-body-color);
+}
+
+/* Muted / helper copy — same base color (was #697a8d / #a1acb8) */
+.text-muted {
+  color: var(--bs-body-color) !important;
+}
+
+.text-secondary,
+.text-body,
+.text-body-secondary {
+  color: var(--bs-body-color) !important;
+}
+
+/* Cards & page titles */
+.card,
+.card-header,
+.card-body,
+.card-footer,
+.card-title,
+.card-subtitle {
+  color: var(--bs-body-color);
+}
+
+/* Tables (Bootstrap + DataTables) */
+.table,
+.table > :not(caption) > * > *,
+.table th,
+.table td,
+table.dataTable,
+table.dataTable thead th,
+table.dataTable tbody td,
+table.dataTable tfoot th,
+table.dataTable tfoot td {
+  color: var(--bs-body-color) !important;
+}
+
+.table-light th {
+  color: var(--bs-body-color) !important;
+}
+
+/* DataTables chrome */
+.dataTables_wrapper .dataTables_length,
+.dataTables_wrapper .dataTables_filter,
+.dataTables_wrapper .dataTables_info,
+.dataTables_wrapper .dataTables_paginate,
+.dataTables_wrapper label {
+  color: var(--bs-body-color) !important;
+}
+
+.dataTables_wrapper .page-link {
+  color: var(--bs-body-color);
+}
+
+/* Forms */
+.form-label,
+.col-form-label,
+.form-text {
+  color: var(--bs-body-color) !important;
+}
+
+.form-control,
+.form-select,
+.form-check-label,
+.input-group-text {
+  color: var(--bs-body-color);
+}
+
+.form-control::placeholder {
+  color: rgba(var(--bs-body-color-rgb), 0.55);
+}
+
+.form-control-plaintext {
+  color: var(--bs-body-color);
+}
+
+.form-floating > label {
+  color: var(--bs-body-color) !important;
+}
+
+.form-check-input:checked ~ .form-check-label {
+  color: var(--bs-body-color);
+}
+
+/* Select2 (Bootstrap 5 theme) */
+.select2-container--bootstrap-5 .select2-selection,
+.select2-container--bootstrap-5 .select2-selection--single .select2-selection__rendered,
+.select2-container--bootstrap-5 .select2-results__option,
+.select2-container--bootstrap-5 .select2-search--dropdown .select2-search__field {
+  color: var(--bs-body-color);
+}
+
+/* Modals & offcanvas */
+.modal-title,
+.modal-body,
+.offcanvas-title,
+.offcanvas-body {
+  color: var(--bs-body-color);
+}
+
+/* Tabs & lists */
+.nav-tabs .nav-link,
+.nav-pills .nav-link,
+.nav-tabs .nav-link.active,
+.nav-pills .nav-link.active,
+.nav-tabs .nav-link.show,
+.nav-pills .show > .nav-link {
+  color: var(--bs-body-color) !important;
+}
+
+.list-group-item {
+  color: var(--bs-body-color);
+}
+
+.dropdown-item {
+  color: var(--bs-body-color);
+}
+
+.dropdown-header {
+  color: var(--bs-body-color) !important;
+}
+
+/* Accordion */
+.accordion-button:not(.collapsed) {
+  color: var(--bs-body-color);
+}
+
+.accordion-body {
+  color: var(--bs-body-color);
+}
+
+/* Breadcrumb */
+.breadcrumb-item,
+.breadcrumb-item a {
+  color: var(--bs-body-color);
+}
+
+.breadcrumb-item.active {
+  color: var(--bs-body-color);
+}
+
+/* Pagination (vendor hardcoded #697a8d) */
+.page-link {
+  color: var(--bs-body-color) !important;
+}
+
+.page-link:hover,
+.page-link:focus {
+  color: var(--bs-body-color) !important;
+}
+
+.page-item.active .page-link {
+  color: #fff !important;
+}
+
+.page-item.disabled .page-link {
+  color: rgba(var(--bs-body-color-rgb), 0.42) !important;
+}
+
+/* Small copy */
+small,
+.small {
+  color: var(--bs-body-color) !important;
+}
+
+/* Excel-like grids (add.css) */
+.gp-grid-th {
+  color: var(--bs-body-color) !important;
+}
+
+.gp-row-num {
+  color: var(--bs-body-color) !important;
+}
+
+.gp-cell-inner {
+  color: var(--bs-body-color) !important;
+}
+
+.gp-paste-hint {
+  color: var(--bs-body-color) !important;
+}
+
+select.form-select + .select2-container--bootstrap-5 .select2-selection__rendered {
+  color: var(--bs-body-color) !important;
+}
+
+/* Accordion collapsed button text (vendor uses gray) */
+.accordion-button {
+  color: var(--bs-body-color) !important;
+}
+
+h1, .h1,
+h2, .h2,
+h3, .h3,
+h4, .h4,
+h5, .h5,
+h6, .h6 {
+  color: var(--bs-heading-color);
+}
+
+/* Sidebar: system name (e.g. APAS) */
+.layout-menu .app-brand h4,
+.layout-menu .app-brand .fw-bolder {
+  color: var(--bs-heading-color) !important;
+}
+
+/* Sidebar menu — links and section chrome */
+.bg-menu-theme {
+  color: var(--bs-menu-color) !important;
+}
+
+.bg-menu-theme .menu-link,
+.bg-menu-theme .menu-horizontal-prev,
+.bg-menu-theme .menu-horizontal-next {
+  color: var(--bs-menu-color) !important;
+}
+
+.bg-menu-theme .menu-link:hover,
+.bg-menu-theme .menu-link:focus,
+.bg-menu-theme .menu-horizontal-prev:hover,
+.bg-menu-theme .menu-horizontal-prev:focus,
+.bg-menu-theme .menu-horizontal-next:hover,
+.bg-menu-theme .menu-horizontal-next:focus {
+  color: var(--bs-menu-color) !important;
+  opacity: 0.92;
+}
+
+.bg-menu-theme .menu-link.active,
+.bg-menu-theme .menu-horizontal-prev.active,
+.bg-menu-theme .menu-horizontal-next.active {
+  color: var(--bs-menu-color) !important;
+}
+
+.bg-menu-theme .menu-item.open:not(.menu-item-closing) > .menu-toggle,
+.bg-menu-theme .menu-item.active > .menu-link {
+  color: var(--bs-menu-color) !important;
+}
+
+.bg-menu-theme .menu-text {
+  color: var(--bs-menu-color) !important;
+}
+
+.bg-menu-theme .menu-inner > .menu-item.menu-item-closing .menu-item.open .menu-sub,
+.bg-menu-theme .menu-inner > .menu-item.menu-item-closing .menu-item.open .menu-toggle {
+  color: var(--bs-menu-color) !important;
+}
+
+.bg-menu-theme .menu-item.disabled .menu-link,
+.bg-menu-theme .menu-horizontal-prev.disabled,
+.bg-menu-theme .menu-horizontal-next.disabled {
+  color: #a5afbb !important;
+}
+
+/* Top navbar — match primary text color */
+.bg-navbar-theme {
+  color: var(--bs-body-color) !important;
+}
+
+.bg-navbar-theme .navbar-brand,
+.bg-navbar-theme .navbar-brand a,
+.bg-navbar-theme .navbar-brand:hover,
+.bg-navbar-theme .navbar-brand:focus,
+.bg-navbar-theme .navbar-brand a:hover,
+.bg-navbar-theme .navbar-brand a:focus {
+  color: var(--bs-heading-color) !important;
+}
+
+.bg-navbar-theme .navbar-nav > .nav-link,
+.bg-navbar-theme .navbar-nav > .nav-item > .nav-link,
+.bg-navbar-theme .navbar-nav > .nav > .nav-item > .nav-link,
+.bg-navbar-theme .navbar-nav > .nav-link:hover,
+.bg-navbar-theme .navbar-nav > .nav-item > .nav-link:hover,
+.bg-navbar-theme .navbar-nav > .nav > .nav-item > .nav-link:hover,
+.bg-navbar-theme .navbar-nav .show > .nav-link,
+.bg-navbar-theme .navbar-nav .active > .nav-link,
+.bg-navbar-theme .navbar-nav .nav-link.show,
+.bg-navbar-theme .navbar-nav .nav-link.active {
+  color: var(--bs-body-color) !important;
+}
+
+.bg-navbar-theme .navbar-text {
+  color: var(--bs-body-color) !important;
+}
+
+.bg-navbar-theme .layout-menu-toggle .nav-link {
+  color: var(--bs-body-color) !important;
+}
+
+/* -- Notification bell dropdown -- */
+#notifMarkAllRead {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 0.35rem;
+  padding: 0.2rem 0.45rem;
+  margin: -0.2rem -0.35rem;
+  transition: color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
+}
+
+#notifMarkAllRead:hover {
+  color: var(--bs-primary, #696cff) !important;
+  background-color: rgba(105, 108, 255, 0.1);
+}
+
+#notifMarkAllRead:active {
+  transform: scale(0.98);
+}
+
+.notif-delete-btn {
+  border-radius: 0.35rem;
+  transition: color 0.18s ease, background-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.notif-delete-btn:hover {
+  color: #c81e1e !important;
+  background-color: rgba(220, 53, 69, 0.14) !important;
+  box-shadow: 0 0 0 1px rgba(220, 53, 69, 0.2);
+}
+
+.notif-delete-btn:active {
+  transform: scale(0.92);
+}
+
+/* Layout footer — global confirm modal (was inline on .modal-dialog) */
+#globalConfirmModal .modal-dialog:not(.pu-duplicate-confirm-dialog) {
+  max-width: 380px;
+}
+
+/* -- Global in-flight AJAX indicator (main.js) ----------------------------- */
+.ajax-top-loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 11000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  background: transparent;
+  overflow: hidden;
+}
+
+.ajax-top-loader.is-active {
+  opacity: 1;
+}
+
+.ajax-top-loader::after {
+  content: "";
+  display: block;
+  height: 100%;
+  width: 38%;
+  background: linear-gradient(90deg, #696cff, #b0b5ff);
+  animation: apAjaxBar 1s ease-in-out infinite;
+}
+
+@keyframes apAjaxBar {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ajax-top-loader::after {
+    animation: none;
+    width: 100%;
+    transform: none;
+    opacity: 0.75;
+  }
+}

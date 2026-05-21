@@ -1,5 +1,6 @@
 <?php
 require_once 'core/Response.php';
+require_once 'core/MaintenanceSimilarity.php';
 require_once 'models/CompanyCode.php';
 require_once 'models/AuditLogs.php';
 require_once 'models/Notification.php';
@@ -66,6 +67,46 @@ class CompanyCodeController
         return in_array($raw, ['1', 'ACTIVE'], true) ? 1 : 0;
     }
 
+    private function wantsConfirmSimilar(array $post): bool
+    {
+        $v = $post['confirm_similar'] ?? '';
+        return in_array(strtolower(trim((string)$v)), ['1', 'true', 'yes'], true);
+    }
+
+    /**
+     * Company codes must be unique (batch + database) before any name-similarity prompt.
+     *
+     * @param list<array<string,mixed>> $rows
+     */
+    private function validateCompanyBulkCodes(array $rows): ?string
+    {
+        $seenNorm = [];
+        foreach ($rows as $idx => $row) {
+            $code = strtoupper(trim((string)($row['company_code'] ?? '')));
+            if ($code === '') {
+                continue;
+            }
+            $norm  = str_replace(['.', ' '], '', $code);
+            $rowNo = (int)($row['rowNo'] ?? ($idx + 1));
+            if (isset($seenNorm[$norm])) {
+                return 'Duplicate company code in this batch (rows ' . $seenNorm[$norm] . ' and '
+                    . $rowNo . '): ' . $code;
+            }
+            $seenNorm[$norm] = $rowNo;
+        }
+        foreach ($rows as $idx => $row) {
+            $code = strtoupper(trim((string)($row['company_code'] ?? '')));
+            if ($code === '') {
+                continue;
+            }
+            if ($this->companyCode->isDuplicate($code, '')) {
+                $rowNo = (int)($row['rowNo'] ?? ($idx + 1));
+                return 'Company code already exists (row ' . $rowNo . '): ' . $code;
+            }
+        }
+        return null;
+    }
+
     public function insert($post)
     {
         $data = [
@@ -79,7 +120,25 @@ class CompanyCodeController
         }
 
         if ($this->companyCode->isDuplicate($data['company_code'], $data['company_name'])) {
-            Response::error("Company code or name already exists.");
+            Response::error("Company code already exists.");
+        }
+
+        if (!$this->wantsConfirmSimilar($post)) {
+            $ref = $this->companyCode->getAllForSimilarity();
+            $sim = MaintenanceSimilarity::findSimilarNames(
+                $data['company_name'],
+                $ref,
+                'code_id',
+                'company_name',
+                null
+            );
+            if (!empty($sim)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'A similar company name already exists. Save anyway?',
+                    'data'    => ['type' => 'similar_company_name', 'matches' => $sim],
+                ]);
+            }
         }
 
         $result = $this->companyCode->insert($data);
@@ -116,6 +175,43 @@ class CompanyCodeController
 
         if (!is_array($rows) || count($rows) === 0) {
             Response::error("No rows to save.");
+        }
+
+        $codeErr = $this->validateCompanyBulkCodes($rows);
+        if ($codeErr !== null) {
+            Response::error($codeErr);
+        }
+
+        if (!$this->wantsConfirmSimilar($post)) {
+            $ref  = $this->companyCode->getAllForSimilarity();
+            $warn = [];
+            foreach ($rows as $idx => $row) {
+                $name = trim((string)($row['company_name'] ?? ''));
+                if ($name === '') {
+                    continue;
+                }
+                $sim = MaintenanceSimilarity::findSimilarNames(
+                    $name,
+                    $ref,
+                    'code_id',
+                    'company_name',
+                    null
+                );
+                if (!empty($sim)) {
+                    $warn[] = [
+                        'rowNo'   => (int)($row['rowNo'] ?? ($idx + 1)),
+                        'name'    => $name,
+                        'matches' => $sim,
+                    ];
+                }
+            }
+            if (!empty($warn)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'One or more rows have a similar company name to an existing record. Save anyway?',
+                    'data'    => ['type' => 'similar_company_name', 'rows' => $warn],
+                ]);
+            }
         }
 
         $result = $this->companyCode->bulkInsert($rows);
@@ -170,6 +266,24 @@ class CompanyCodeController
             $data['code_id']
         )) {
             Response::error("Company code already exists.");
+        }
+
+        if (!$this->wantsConfirmSimilar($post)) {
+            $ref = $this->companyCode->getAllForSimilarity();
+            $sim = MaintenanceSimilarity::findSimilarNames(
+                $data['company_name'],
+                $ref,
+                'code_id',
+                'company_name',
+                $data['code_id']
+            );
+            if (!empty($sim)) {
+                Response::json([
+                    'status'  => 'confirm',
+                    'message' => 'A similar company name already exists. Save anyway?',
+                    'data'    => ['type' => 'similar_company_name', 'matches' => $sim],
+                ]);
+            }
         }
 
         // Warn if the user is trying to deactivate a code that still has active dependents

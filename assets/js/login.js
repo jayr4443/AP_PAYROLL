@@ -14,16 +14,24 @@ $(document).ready(function () {
             $icon.removeClass('bx-show').addClass('bx-hide');
         }
     });
+
+    const REMEMBER_TTL_MS = 86400000; // 24h — keep in sync with AP_PAYROLL_REMEMBER_ME_LIFETIME (PHP)
+
     const loginInfoRaw = localStorage.getItem('login_info');
 
     if (loginInfoRaw) {
         try {
             const loginInfo = JSON.parse(loginInfoRaw);
-            if (loginInfo?.saved_username) {
-                $('#username').val(loginInfo.saved_username);
-            }
-            if (loginInfo?.remember) {
-                $('#rememberMe').prop('checked', true);
+            const savedAt = typeof loginInfo.saved_at === 'number' ? loginInfo.saved_at : 0;
+            if (loginInfo.remember && savedAt && (Date.now() - savedAt > REMEMBER_TTL_MS)) {
+                localStorage.removeItem('login_info');
+            } else {
+                if (loginInfo?.saved_username) {
+                    $('#username').val(loginInfo.saved_username);
+                }
+                if (loginInfo?.remember) {
+                    $('#rememberMe').prop('checked', true);
+                }
             }
         } catch (e) {
             localStorage.removeItem('login_info');
@@ -36,6 +44,7 @@ $(document).ready(function () {
         const formData = {
             username: $('#username').val(),
             password: $('#password').val(),
+            remember_me: $('#rememberMe').is(':checked') ? 1 : 0,
         };
 
         $.ajax({
@@ -46,18 +55,26 @@ $(document).ready(function () {
                 const res = typeof response === 'string' ? JSON.parse(response) : response;
 
                 if (res.status === 'success') {
+                    const raw = res.data || {};
+                    const redirect = raw.redirect ? String(raw.redirect) : '';
+                    const userPayload = Object.assign({}, raw);
+                    delete userPayload.redirect;
+
                     const loginData = {
                         remember: $('#rememberMe').is(':checked'),
                         saved_username: $('#username').val(),
-                        user_data: res.data,
+                        saved_at: Date.now(),
+                        user_data: userPayload,
                     };
 
                     localStorage.setItem('login_info', JSON.stringify(loginData));
-                    window.location.href = `${appBasePath}/index.php`;
+                    window.location.href = redirect && redirect.startsWith('http')
+                        ? redirect
+                        : `${appBasePath}/${(redirect || 'index.php?controller=payrollupload').replace(/^\//, '')}`;
                     return;
                 }
 
-                alert('Login Failed: ' + (res.message || 'Unknown error'));
+                showToast('error', 'Login Failed: ' + (res.message || 'Unknown error'));
             },
             error: function (xhr) {
                 let message = 'Unable to reach the login endpoint.';
@@ -69,7 +86,7 @@ $(document).ready(function () {
                         message = xhr.responseText;
                     }
                 }
-                alert('Login Failed: ' + message);
+                showToast('error', 'Login Failed: ' + message);
             }
         });
     });

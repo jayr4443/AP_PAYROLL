@@ -125,19 +125,15 @@ class AuditLogs extends Database
                     OR CAST(l.user_id AS CHAR) LIKE :search
                     OR CAST(l.created_at AS CHAR) LIKE :search
                     OR DATE_FORMAT(l.created_at, \'%Y-%m-%d\') LIKE :search
-                    OR e.empid LIKE :search
-                    OR e.firstname LIKE :search
-                    OR e.lastname LIKE :search
-                    OR CONCAT_WS(\' \', e.firstname, e.middlename, e.lastname) LIKE :search
+                    OR l.empid LIKE :search
+                    OR l.user_name LIKE :search
                 )';
                 $params[':search'] = '%' . $search . '%';
             }
 
             $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
 
-            $fromJoin = 'FROM tbl_logs l
-                         LEFT JOIN tbl_user_access ua ON l.user_id = ua.access_id
-                         LEFT JOIN db_appraisal.tbl_employeelist e ON ua.employee_id = e.id';
+            $fromJoin = 'FROM vw_audit_log_lines l';
 
             $filteredSql = "SELECT COUNT(*) {$fromJoin} {$whereSql}";
             $stmt = $conn->prepare($filteredSql);
@@ -148,7 +144,7 @@ class AuditLogs extends Database
             $filtered = (int)$stmt->fetchColumn();
 
             $dataSql = "SELECT l.log_id, l.user_id, l.action, l.table_name, l.record_id, l.details, l.created_at,
-                               NULLIF(TRIM(CONCAT_WS(' ', e.firstname, e.middlename, e.lastname)), '') AS user_name
+                               l.user_name
                           {$fromJoin}
                           {$whereSql}
                           ORDER BY l.created_at DESC, l.log_id DESC

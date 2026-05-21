@@ -172,8 +172,14 @@ function getTimeLabel(timestamp) {
   return `${days}d ago`;
 }
 
-// Toast notification
-function showToast(type, message) {
+// Toast notification � optional `options.detailLines` adds a "View details" button + modal
+function showToast(type, message, options) {
+  options = options || {};
+  const detailLines = options.detailLines;
+  const detailTitle = options.detailTitle || 'Details';
+  const hasDetails = Array.isArray(detailLines) && detailLines.length > 0;
+  const delay = 4500;
+
   const container = document.getElementById('toast-container');
   if (!container) return;
 
@@ -184,13 +190,32 @@ function showToast(type, message) {
     info:    { icon: 'bx-info-circle',   cls: 'text-info',    bar: '#0dcaf0' },
   }[type] || { icon: 'bx-bell', cls: 'text-secondary', bar: '#6c757d' };
 
-  const delay = 4500;
   const id = 'toast-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+  const safeMsg = escapeToastHtml(message);
+  const viewBtnId = id + '-view-details';
+
+  const bodyInner = hasDetails
+    ? `<div class="d-flex flex-column flex-grow-1" style="min-width:0">
+         <span class="text-body">${safeMsg}</span>
+         <button type="button" class="btn btn-sm btn-outline-danger align-self-start mt-2" id="${viewBtnId}">View details</button>
+       </div>`
+    : `<span class="text-body">${safeMsg}</span>`;
+
+  const progressBlock = hasDetails
+    ? ''
+    : `
+      <div style="height:3px; background:rgba(0,0,0,.06);">
+        <div id="${id}-bar"
+             style="height:100%;
+                    width:100%;
+                    background:${cfg.bar};
+                    transition:width ${delay}ms linear;"></div>
+      </div>`;
 
   container.insertAdjacentHTML('beforeend', `
     <div id="${id}" class="toast mt-2"
          role="alert" aria-live="assertive" aria-atomic="true"
-         style="min-width:300px;max-width:380px;
+         style="min-width:300px;max-width:${hasDetails ? '420px' : '380px'};
                 border:1px solid rgba(0,0,0,.10);
                 box-shadow:0 4px 18px rgba(0,0,0,.18);
                 border-radius:.5rem;
@@ -200,19 +225,12 @@ function showToast(type, message) {
         <div class="toast-body d-flex align-items-start gap-2 flex-grow-1 py-3 ps-3"
              style="font-size:.875rem;line-height:1.4;">
           <i class="bx ${cfg.icon} ${cfg.cls} flex-shrink-0 mt-1" style="font-size:1.2rem;"></i>
-          <span class="text-body">${message}</span>
+          ${bodyInner}
         </div>
         <button type="button" class="btn-close me-3 flex-shrink-0"
                 data-bs-dismiss="toast" aria-label="Close"></button>
       </div>
-      <!-- Progress bar -->
-      <div style="height:3px; background:rgba(0,0,0,.06);">
-        <div id="${id}-bar"
-             style="height:100%;
-                    width:100%;
-                    background:${cfg.bar};
-                    transition:width ${delay}ms linear;"></div>
-      </div>
+      ${progressBlock}
     </div>
   `);
 
@@ -220,14 +238,126 @@ function showToast(type, message) {
   const bar = document.getElementById(`${id}-bar`);
   if (!el) return;
 
-  new bootstrap.Toast(el, { autohide: true, delay }).show();
-
-  // Trigger shrink on next frame so the transition fires
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    bar.style.width = '0%';
-  }));
+  if (hasDetails) {
+    const btn = document.getElementById(viewBtnId);
+    if (btn) {
+      btn.addEventListener('click', function () {
+        showErrorDetailsModal(detailTitle, detailLines);
+      });
+    }
+    new bootstrap.Toast(el, { autohide: false }).show();
+  } else {
+    new bootstrap.Toast(el, { autohide: true, delay }).show();
+    if (bar) {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        bar.style.width = '0%';
+      }));
+    }
+  }
 
   el.addEventListener('hidden.bs.toast', () => el.remove());
+}
+
+function escapeToastHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** Scrollable modal listing many error lines (maintenance / payroll validation). */
+function showErrorDetailsModal(title, lines) {
+  let modal = document.getElementById('apMaintenanceErrorDetailsModal');
+  if (!modal) {
+    document.body.insertAdjacentHTML('beforeend', `
+<div class="modal fade" id="apMaintenanceErrorDetailsModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-scrollable modal-lg">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h5 class="modal-title text-break" id="apMaintenanceErrorDetailsModalTitle">Details</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body pt-2" id="apMaintenanceErrorDetailsModalBody"></div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-sm btn-primary" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>`);
+    modal = document.getElementById('apMaintenanceErrorDetailsModal');
+  }
+  const titleEl = document.getElementById('apMaintenanceErrorDetailsModalTitle');
+  const bodyEl = document.getElementById('apMaintenanceErrorDetailsModalBody');
+  if (titleEl) {
+    titleEl.textContent = title || 'Details';
+  }
+  if (bodyEl) {
+    const list = (lines || []).map(function (line) {
+      return '<li class="mb-1">' + escapeToastHtml(line) + '</li>';
+    }).join('');
+    bodyEl.innerHTML = '<p class="text-muted small mb-2">' + (lines || []).length + ' issue(s)</p>'
+      + '<ol class="small mb-0 ps-3" style="max-height:65vh">' + list + '</ol>';
+  }
+  bootstrap.Modal.getOrCreateInstance(modal).show();
+}
+
+/**
+ * Persistent toast for background work: animated progress strip, stays until dismiss().
+ * @returns {{ dismiss: function(): void, setMessage: function(string): void }}
+ */
+function showWorkingToast(message) {
+  const container = document.getElementById('toast-container');
+  if (!container) {
+    return { dismiss: function () {}, setMessage: function () {} };
+  }
+
+  const id = 'toast-working-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+  const safeMsg = escapeToastHtml(message);
+
+  container.insertAdjacentHTML('beforeend', `
+    <div id="${id}" class="toast mt-2"
+         role="status" aria-live="polite" aria-atomic="true"
+         data-bs-autohide="false"
+         style="min-width:300px;max-width:380px;
+                border:1px solid rgba(0,0,0,.10);
+                box-shadow:0 4px 18px rgba(0,0,0,.18);
+                border-radius:.5rem;
+                background:#fff;
+                overflow:hidden;">
+      <div class="d-flex align-items-center">
+        <div class="toast-body d-flex align-items-start gap-2 flex-grow-1 py-3 ps-3"
+             style="font-size:.875rem;line-height:1.4;">
+          <i class="bx bx-loader-alt bx-spin text-primary flex-shrink-0 mt-1" style="font-size:1.2rem;"></i>
+          <span id="${id}-msg" class="text-body">${safeMsg}</span>
+        </div>
+        <button type="button" class="btn-close me-3 flex-shrink-0"
+                data-bs-dismiss="toast" aria-label="Close"></button>
+      </div>
+      <div class="progress rounded-0" style="height:4px;">
+        <div class="progress-bar progress-bar-striped progress-bar-animated bg-primary w-100"
+             role="progressbar"></div>
+      </div>
+    </div>
+  `);
+
+  const el = document.getElementById(id);
+  if (!el) {
+    return { dismiss: function () {}, setMessage: function () {} };
+  }
+
+  const bsToast = new bootstrap.Toast(el, { autohide: false });
+  bsToast.show();
+
+  function dismiss() {
+    bsToast.hide();
+  }
+
+  function setMessage(next) {
+    const span = document.getElementById(`${id}-msg`);
+    if (span) span.textContent = next == null ? '' : String(next);
+  }
+
+  el.addEventListener('hidden.bs.toast', () => el.remove(), { once: true });
+
+  return { dismiss, setMessage };
 }
 
 function normalizeAjaxResponse(response) {
@@ -421,7 +551,7 @@ window.loadStores = function(selectedId = null) {
 
 /**
  * Show a compact confirmation modal after the caller's modal has already closed.
- * Flow: Save clicked → main modal hides → this confirmation pops up → confirm → AJAX.
+ * Flow: Save clicked ? main modal hides ? this confirmation pops up ? confirm ? AJAX.
  */
 window.showConfirm = function ({
     title        = 'Confirm Action',
@@ -429,10 +559,25 @@ window.showConfirm = function ({
     subMessage   = '',
     confirmText  = 'Yes, Proceed',
     confirmClass = 'btn-primary',
+    dialogClass  = '',
+    /** When `'warning'`, modal gets yellow outline (override-style prompts). */
+    variant      = '',
     onConfirm,
     onCancel
 } = {}) {
     const $modal = $('#globalConfirmModal');
+    const $dialog = $modal.find('.modal-dialog').first();
+    const $content = $modal.find('.modal-content').first();
+
+    $dialog.removeClass('modal-lg modal-xl pu-duplicate-confirm-dialog');
+    if (dialogClass) {
+        $dialog.addClass(dialogClass);
+    }
+
+    $content.removeClass('pu-confirm-warning');
+    if (variant === 'warning') {
+        $content.addClass('pu-confirm-warning');
+    }
 
     $modal.find('#globalConfirmTitle').text(title);
     // Support HTML in message and subMessage
@@ -453,8 +598,56 @@ window.showConfirm = function ({
     $modal.off('hidden.bs.modal.confirmCleanup').on('hidden.bs.modal.confirmCleanup', function () {
         $btn.off('click.confirm');
         $modal.off('hidden.bs.modal.confirmCleanup');
+        $content.removeClass('pu-confirm-warning');
+        $dialog.removeClass('modal-lg modal-xl pu-duplicate-confirm-dialog');
         if (!confirmed && typeof onCancel === 'function') onCancel();
     });
 
     $modal.modal('show');
 };
+
+// -- Global AJAX: perceived speed (top bar) + timeout ------------------------
+(function () {
+    if (typeof jQuery === 'undefined') {
+        return;
+    }
+    var $ = jQuery;
+    var active = 0;
+    var $bar = null;
+
+    function bar() {
+        if (!$bar || !$bar.length) {
+            $bar = $('#ajax-top-loader');
+        }
+        return $bar;
+    }
+
+    function showBar() {
+        active++;
+        bar().addClass('is-active');
+    }
+
+    function hideBar() {
+        active = Math.max(0, active - 1);
+        if (active === 0) {
+            bar().removeClass('is-active');
+        }
+    }
+
+    $(document).ajaxSend(function (event, jqXHR, settings) {
+        if (settings.global === false || settings.apSkipTopLoader) {
+            return;
+        }
+        showBar();
+    });
+    $(document).ajaxComplete(function (event, jqXHR, settings) {
+        if (settings.global === false || settings.apSkipTopLoader) {
+            return;
+        }
+        hideBar();
+    });
+
+    $.ajaxSetup({
+        timeout: 120000,
+    });
+})();

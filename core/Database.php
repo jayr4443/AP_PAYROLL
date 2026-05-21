@@ -1,6 +1,13 @@
 <?php
+
 class Database
 {
+    /** @var PDO|null One primary DB connection per PHP request (shared by all models). */
+    private static $sharedConn = null;
+
+    /** @var PDO|null One secondary DB connection per request. */
+    private static $sharedConn2 = null;
+
     private $host;
     private $db_name;
     private $db_name2;
@@ -22,21 +29,39 @@ class Database
 
     public function connect()
     {
-        $this->conn = new PDO(
-            "mysql:host={$this->host};dbname={$this->db_name};charset={$this->charset}",
-            $this->username,
-            $this->password
-        );
+        if (self::$sharedConn instanceof PDO) {
+            $this->conn = self::$sharedConn;
+
+            return $this->conn;
+        }
+
+        $dsn = "mysql:host={$this->host};dbname={$this->db_name};charset={$this->charset}";
+
+        self::$sharedConn = new PDO($dsn, $this->username, $this->password, [
+            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+        $this->conn = self::$sharedConn;
+
         return $this->conn;
     }
 
     public function connect2()
     {
-        $this->conn2 = new PDO(
-            "mysql:host={$this->host};dbname={$this->db_name2};charset={$this->charset}",
-            $this->username,
-            $this->password
-        );
+        if (self::$sharedConn2 instanceof PDO) {
+            $this->conn2 = self::$sharedConn2;
+
+            return $this->conn2;
+        }
+
+        $dsn = "mysql:host={$this->host};dbname={$this->db_name2};charset={$this->charset}";
+
+        self::$sharedConn2 = new PDO($dsn, $this->username, $this->password, [
+            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+        $this->conn2 = self::$sharedConn2;
+
         return $this->conn2;
     }
 }

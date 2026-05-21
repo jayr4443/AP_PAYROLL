@@ -1,5 +1,6 @@
 <?php
 require_once 'models/Accrual.php';
+require_once 'models/PayrollReport.php';
 require_once 'core/Response.php';
 
 class AccrualController
@@ -9,6 +10,28 @@ class AccrualController
     public function __construct()
     {
         $this->model = new Accrual();
+    }
+
+    /**
+     * @param int[] $ids
+     */
+    private function denyExportMissingCostCenters(array $ids): bool
+    {
+        $violations = $this->model->findCostCenterExportViolations($ids);
+        if ($violations === []) {
+            return false;
+        }
+
+        http_response_code(409);
+        header('Content-Type: text/plain; charset=utf-8');
+        $lines = PayrollReport::costCenterViolationDetailLines($violations);
+        echo "Cannot download the report until every listed department maps to a cost center in maintenance.\r\n\r\n";
+        echo "Missing cost center for:\r\n";
+        foreach ($lines as $line) {
+            echo '- ' . $line . "\r\n";
+        }
+        echo "\r\nAdd or map these in Cost Center maintenance, then try again.";
+        return true;
     }
 
     public function getSummaries(): void
@@ -34,7 +57,19 @@ class AccrualController
             return;
         }
 
-        $rows = $this->model->generateRows(array_values($ids));
+        $ids = array_values($ids);
+        $violations = $this->model->findCostCenterExportViolations($ids);
+        if ($violations !== []) {
+            Response::json([
+                'status'                 => 'error',
+                'message'                => 'Some departments are not mapped to a cost center. Map them in Cost Center maintenance before generating or exporting.',
+                'cost_center_violations' => $violations,
+                'detail_lines'           => PayrollReport::costCenterViolationDetailLines($violations),
+            ]);
+            return;
+        }
+
+        $rows = $this->model->generateRows($ids);
         Response::json(['status' => 'success', 'data' => $rows]);
     }
 
@@ -82,7 +117,12 @@ class AccrualController
             return;
         }
 
-        $rows     = $this->model->generateRows(array_values($ids));
+        $ids = array_values($ids);
+        if ($this->denyExportMissingCostCenters($ids)) {
+            return;
+        }
+
+        $rows     = $this->model->generateRows($ids);
         $filename = 'accrual_report_' . date('Ymd_His');
 
         $this->model->exportToExcel($rows, $filename);

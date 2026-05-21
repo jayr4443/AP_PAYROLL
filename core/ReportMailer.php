@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/Mailer.php';
+require_once __DIR__ . '/PayrollLinkToken.php';
 require_once __DIR__ . '/../models/UserAccess.php';
 
 /**
@@ -17,7 +18,7 @@ class ReportMailer
         $this->userAccess = new UserAccess();
     }
 
-    // ── Public API ───────────────────────────────────────────────────────────
+    // -- Public API -----------------------------------------------------------
 
     /**
      * Send a notification to accounting users when payroll files are submitted.
@@ -25,10 +26,10 @@ class ReportMailer
      * Called by PayrollUploadController::submitPayroll() after successful DB saves,
      * and by PayrollUploadController::sendTestNotification() for manual test sends.
      *
-     * @param array      $submittedBy       Session user array (firstname, lastname, empid, …)
-     * @param list<array> $files            Successful upload results — each has at least 'filename';
+     * @param array      $submittedBy       Session user array (firstname, lastname, empid, �)
+     * @param list<array> $files            Successful upload results � each has at least 'filename';
      *                                      optionally 'saved_rows', 'summary_id'.
-     * @param array|null $overrideRecipient Force-send to this one address: ['email'=>…,'name'=>…]
+     * @param array|null $overrideRecipient Force-send to this one address: ['email'=>�,'name'=>�]
      * @return array{status:string,message:string,...}
      */
     public function sendUploadSubmittedNotification(
@@ -39,6 +40,7 @@ class ReportMailer
         $fromEmail = $this->env('MAIL_FROM_ADDRESS', 'it-helpdesk@cobankiat.com.ph');
         $fromName  = $this->env('MAIL_FROM_NAME', 'AP Payroll Automation System');
         $appUrl    = rtrim((string)$this->env('APP_URL', 'http://172.30.5.9/ap_payroll'), '/');
+        // $appUrl = rtrim((string)$this->env('APP_URL', 'http://localhost:8080/ap_payroll'), '/');
 
         // Resolve recipients & CC ----------------------------------------------
         $ccEmails = [];
@@ -62,13 +64,23 @@ class ReportMailer
                     $ccEmails,
                     fn($e) => !in_array(strtolower($e), $toEmails, true)
                 ));
+
+                // No Accounting user with email would previously skip the whole send (admins were
+                // only CC, never reached). Promote Admin / Super Admin inbox(es) to primary TO.
+                if (empty($recipients) && !empty($ccEmails)) {
+                    $recipients = array_values(array_map(
+                        static fn ($email) => ['email' => $email, 'name' => $email],
+                        $ccEmails
+                    ));
+                    $ccEmails = [];
+                }
             }
         }
 
         if (empty($recipients)) {
             return [
                 'status'  => 'skipped',
-                'message' => 'No active accounting recipients found. No notification was sent.',
+                'message' => 'No email notification sent: no active Accounting, Admin, or Super Admin user has a valid email in employee records.',
             ];
         }
 
@@ -82,9 +94,16 @@ class ReportMailer
         }
 
         $fileCount = count($files);
-        $subject   = 'New Payroll File' . ($fileCount !== 1 ? 's' : '') . ' Uploaded – Ready for Review';
-        $body      = $this->buildHtmlBody($submitterName, $files, $appUrl, $fromName);
-        $altBody   = $this->buildPlainTextBody($submitterName, $files, $appUrl);
+        $subject   = 'New Payroll File' . ($fileCount !== 1 ? 's' : '') . ' Uploaded � Ready for Review';
+
+        $summaryIds = array_values(array_unique(array_filter(
+            array_map(static fn ($f) => (int)($f['summary_id'] ?? 0), $files),
+            static fn ($id) => $id > 0
+        )));
+        $reviewLink = $this->buildPayrollReportReviewLink($appUrl, $summaryIds);
+
+        $body    = $this->buildHtmlBody($submitterName, $files, $appUrl, $fromName, $reviewLink);
+        $altBody = $this->buildPlainTextBody($submitterName, $files, $appUrl, $reviewLink);
 
         // Send ----------------------------------------------------------------
         $sent   = 0;
@@ -111,6 +130,8 @@ class ReportMailer
         }
 
         if ($sent === 0) {
+            error_log('[ReportMailer::sendUploadSubmittedNotification] All sends failed: ' . implode('; ', $errors));
+
             return [
                 'status'  => 'error',
                 'message' => 'Failed to send notification to all ' . count($recipients) . ' recipient(s).',
@@ -146,20 +167,40 @@ class ReportMailer
         return $this->mailer->sendMail($recipient, $subject, $body, [], $fromEmail, $fromName);
     }
 
-    // ── Email body builders ──────────────────────────────────────────────────
+    // -- Email body builders --------------------------------------------------
+
+    /**
+     * Deep link to Payroll Report with a signed token (or generic report URL if no IDs).
+     *
+     * @param list<int> $summaryIds
+     */
+    private function buildPayrollReportReviewLink(string $appUrl, array $summaryIds): string
+    {
+        $base = $appUrl . '/index.php?controller=payrollreport';
+        if ($summaryIds !== []) {
+            try {
+                $plt = PayrollLinkToken::createForSummaryIds($summaryIds);
+                return $base . '&plt=' . rawurlencode($plt);
+            } catch (Throwable $e) {
+                // fall through to generic link
+            }
+        }
+        return $base;
+    }
 
     private function buildHtmlBody(
         string $submitterName,
         array  $files,
         string $appUrl,
-        string $appName
+        string $appName,
+        string $reviewLink
     ): string {
         $fileRows = '';
         foreach ($files as $i => $file) {
             $filename = htmlspecialchars((string)($file['filename'] ?? 'Unknown file'), ENT_QUOTES);
             $records  = isset($file['saved_rows'])
                 ? number_format((int)$file['saved_rows']) . ' record(s)'
-                : '—';
+                : '�';
             $bg       = $i % 2 === 0 ? '#f9fafb' : '#ffffff';
 
             $fileRows .= <<<ROW
@@ -174,7 +215,6 @@ ROW;
 
         $fileCount   = count($files);
         $countLabel  = $fileCount . ' payroll file' . ($fileCount !== 1 ? 's' : '');
-        $reviewLink  = $appUrl . '/index.php?controller=payrollupload';
         $submitter   = htmlspecialchars($submitterName, ENT_QUOTES);
         $appNameSafe = htmlspecialchars($appName, ENT_QUOTES);
         $dateNow     = date('F j, Y \a\t g:i A');
@@ -196,7 +236,7 @@ ROW;
                style="max-width:600px;width:100%;background:#ffffff;border-radius:10px;
                       overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">
 
-          <!-- ── Header ───────────────────────────────────── -->
+          <!-- -- Header ------------------------------------- -->
           <tr>
             <td style="background:linear-gradient(135deg,#696cff 0%,#5457e6 100%);
                        padding:32px;text-align:center;">
@@ -208,7 +248,7 @@ ROW;
             </td>
           </tr>
 
-          <!-- ── Body ─────────────────────────────────────── -->
+          <!-- -- Body --------------------------------------- -->
           <tr>
             <td style="padding:32px 32px 24px;">
 
@@ -217,7 +257,7 @@ ROW;
                 <strong style="color:#111827;">{$submitter}</strong> has submitted
                 <strong style="color:#111827;">{$countLabel}</strong> for processing on
                 <strong style="color:#111827;">{$dateNow}</strong>.
-                The file(s) have been validated and saved — please log in to review the data
+                The file(s) have been validated and saved � please log in to review the data
                 and generate the uploading template.
               </p>
 
@@ -252,7 +292,7 @@ ROW;
                        style="display:inline-block;background:#696cff;color:#ffffff;
                               text-decoration:none;font-size:14px;font-weight:600;
                               padding:13px 36px;border-radius:7px;letter-spacing:.02em;">
-                      Review Uploaded Files &rarr;
+                      Open Payroll Report &rarr;
                     </a>
                   </td>
                 </tr>
@@ -266,7 +306,7 @@ ROW;
             </td>
           </tr>
 
-          <!-- ── Footer ───────────────────────────────────── -->
+          <!-- -- Footer ------------------------------------- -->
           <tr>
             <td style="background:#f9fafb;border-top:1px solid #e5e7eb;
                        padding:18px 32px;text-align:center;">
@@ -286,12 +326,11 @@ ROW;
 HTML;
     }
 
-    private function buildPlainTextBody(string $submitterName, array $files, string $appUrl): string
+    private function buildPlainTextBody(string $submitterName, array $files, string $appUrl, string $reviewLink): string
     {
         $dateNow    = date('F j, Y \a\t g:i A');
         $fileCount  = count($files);
         $countLabel = $fileCount . ' payroll file' . ($fileCount !== 1 ? 's' : '');
-        $reviewLink = $appUrl . '/index.php?controller=payrollupload';
 
         $lines = [
             'New Payroll Files Ready for Review',
@@ -320,7 +359,7 @@ HTML;
         return implode("\n", $lines);
     }
 
-    // ── Helpers ──────────────────────────────────────────────────────────────
+    // -- Helpers --------------------------------------------------------------
 
     /** @return mixed */
     private function env(string $key, $default = null)

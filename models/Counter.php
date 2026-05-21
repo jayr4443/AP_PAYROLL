@@ -8,8 +8,7 @@ class Counter extends Database
         try {
             $conn = $this->connect();
 
-            $baseFrom = "FROM tbl_counter c
-                         LEFT JOIN tbl_company_code cc ON cc.code_id = c.company_code_id";
+            $baseFrom = "FROM vw_counter c";
 
             $statusWhere = '';
             $statusParams = [];
@@ -42,8 +41,8 @@ class Counter extends Database
             if (!empty($search)) {
                 $whereParts[] = "(c.counter_code LIKE :search
                                  OR c.counter_name LIKE :search
-                                 OR cc.company_code LIKE :search
-                                 OR cc.company_name LIKE :search)";
+                                 OR c.company_code LIKE :search
+                                 OR c.company_name LIKE :search)";
                 $params[':search'] = "%{$search}%";
             }
             if (!empty($whereParts)) {
@@ -69,8 +68,8 @@ class Counter extends Database
                                  c.counter_name,
                                  c.company_code_id,
                                  c.counter_status,
-                                 cc.company_code,
-                                 cc.company_name
+                                 c.company_code,
+                                 c.company_name
                           {$baseQuery}
                           ORDER BY c.counter_code ASC
                           LIMIT :start, :length";
@@ -166,6 +165,17 @@ class Counter extends Database
                         'counter_name' => $name,
                         'company_code_id' => $companyCodeId,
                         'message' => 'Pasted company code does not exist in database.'
+                    ];
+                    continue;
+                }
+
+                if ($this->isDuplicateCounterCode($code, $companyCodeId)) {
+                    $failed[] = [
+                        'rowNo' => $rowNo,
+                        'counter_code' => $code,
+                        'counter_name' => $name,
+                        'company_code_id' => $companyCodeId,
+                        'message' => 'Duplicate counter code for this company.'
                     ];
                     continue;
                 }
@@ -276,12 +286,63 @@ class Counter extends Database
         }
     }
 
+    /** Same counter code not allowed per company (normalized). */
+    public function isDuplicateCounterCode(string $counterCode, int $companyCodeId, $excludeId = null)
+    {
+        try {
+            $conn = $this->connect();
+            $norm = strtoupper(str_replace(['.', ' ', '-', '_'], '', trim($counterCode)));
+            if ($norm === '') {
+                return false;
+            }
+            $sql = "SELECT counter_id
+                    FROM tbl_counter
+                    WHERE REPLACE(REPLACE(REPLACE(REPLACE(UPPER(TRIM(counter_code)), '.', ''), ' ', ''), '-', ''), '_', '') = :norm
+                      AND company_code_id = :cid";
+            if ($excludeId !== null) {
+                $sql .= " AND counter_id != :exclude_id";
+            }
+            $stmt = $conn->prepare($sql);
+            $stmt->bindValue(':norm', $norm);
+            $stmt->bindValue(':cid', (int)$companyCodeId, PDO::PARAM_INT);
+            if ($excludeId !== null) {
+                $stmt->bindValue(':exclude_id', (int)$excludeId, PDO::PARAM_INT);
+            }
+            $stmt->execute();
+            return $stmt->fetch(PDO::FETCH_ASSOC);
+        } catch (PDOException $e) {
+            error_log('[Counter::isDuplicateCounterCode] ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Counter names for fuzzy match within the same company.
+     *
+     * @return list<array{counter_id:int,counter_name:string}>
+     */
+    public function listCounterNamesForCompany(int $companyCodeId): array
+    {
+        try {
+            $conn = $this->connect();
+            $stmt = $conn->prepare(
+                'SELECT counter_id, counter_name FROM tbl_counter WHERE company_code_id = :cid'
+            );
+            $stmt->bindValue(':cid', (int)$companyCodeId, PDO::PARAM_INT);
+            $stmt->execute();
+            return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (PDOException $e) {
+            error_log('[Counter::listCounterNamesForCompany] ' . $e->getMessage());
+            return [];
+        }
+    }
+
     public function getCompanyCodes()
     {
         try {
             $conn = $this->connect();
             $sql = "SELECT code_id, company_code, company_name
-                    FROM tbl_company_code
+                    FROM vw_company_codes
                     WHERE code_status = 1
                     ORDER BY company_code ASC";
             $stmt = $conn->prepare($sql);
@@ -307,4 +368,3 @@ class Counter extends Database
         }
     }
 }
-?>

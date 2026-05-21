@@ -1,10 +1,10 @@
 $(document).ready(function () {
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        STATE
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     let allSummaries   = [];   // full list fetched once
-    let currentIds     = [];   // selected summary_id values (one or many) — export/preview use all
+    let currentIds     = [];   // selected summary_id values (one or many) � export/preview use all
     let loadedPreviewPayloads = []; // [{ summary_id, data }] after load; dropdown switches without merging rows
     let activeRunIndex = 0;
     let registerTable  = null;
@@ -12,34 +12,37 @@ $(document).ready(function () {
 
     const showCostCenter = (typeof APP_SHOW_COST_CENTER !== 'undefined') ? APP_SHOW_COST_CENTER : true;
     const isSuperAdmin   = (typeof APP_IS_SUPER_ADMIN   !== 'undefined') ? APP_IS_SUPER_ADMIN   : false;
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        FORMAT HELPERS
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     function fmt(v) {
-        return '₱ ' + parseFloat(v || 0).toLocaleString('en-PH', { minimumFractionDigits:2, maximumFractionDigits:2 });
+        return '? ' + parseFloat(v || 0).toLocaleString('en-PH', { minimumFractionDigits:2, maximumFractionDigits:2 });
     }
     function fmtAmt(v) {
         const n = parseFloat(v);
         return isNaN(n) ? (v || '') : n.toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
     }
     function fmtDate(val) {
-        if (!val) return '—';
+        if (!val) return '�';
         const d = new Date(val);
         return isNaN(d) ? val : d.toLocaleString('en-PH', { year:'numeric', month:'short', day:'2-digit', hour:'2-digit', minute:'2-digit' });
     }
     function classBadge(val) {
-        if (!val) return '—';
+        if (!val) return '�';
         const map = { OFFICE:'bg-label-primary', WAREHOUSE:'bg-label-warning', PROMO:'bg-label-info', MANAGER:'bg-label-success' };
         return '<span class="badge ' + (map[(val||'').toUpperCase()] || 'bg-label-secondary') + ' rounded-pill">' + val + '</span>';
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        LOAD ALL SUMMARIES (once)
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     /** @returns {boolean} true if URL had summary_id and load was started */
     function tryPreselectSummaryFromUrl() {
         const params = new URLSearchParams(window.location.search);
-        const rawMulti = params.get('summary_ids');
+        const fromToken = (typeof window.PR_PLT_SUMMARY_IDS === 'string' && window.PR_PLT_SUMMARY_IDS)
+            ? window.PR_PLT_SUMMARY_IDS
+            : '';
+        const rawMulti = fromToken || params.get('summary_ids');
         if (rawMulti && allSummaries.length) {
             const ids = rawMulti.split(',').map(function (s) {
                 return parseInt(String(s).trim(), 10);
@@ -190,9 +193,9 @@ $(document).ready(function () {
     }
     function escAttr(s) { return escHtml(s); }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        FILTER & RENDER RESULTS
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     function getFiltered() {
         const from  = $('#filterFrom').val();
         const to    = $('#filterTo').val();
@@ -236,8 +239,8 @@ $(document).ready(function () {
                     '<input type="checkbox" class="form-check-input flex-shrink-0 pr-run-cb mt-1"' + chk + ' aria-label="Select run" />' +
                     '<div class="pr-run-icon flex-shrink-0"><i class="bx bx-file-blank"></i></div>' +
                     '<div class="pr-run-main flex-grow-1" style="min-width:0;">' +
-                    '<div class="pr-run-company">' + escHtml(r.company_name || '—') + '</div>' +
-                    '<div class="pr-run-meta">' + escHtml(r.month_period || '—') + ' · ' + escHtml(r.run_type || '—') + '</div>' +
+                    '<div class="pr-run-company">' + escHtml(r.company_name || '�') + '</div>' +
+                    '<div class="pr-run-meta">' + escHtml(r.month_period || '�') + ' � ' + escHtml(r.run_type || '�') + '</div>' +
                     '<div class="pr-run-meta">' + fmtDate(r.uploaded_at) + '</div>' +
                     '</div>' +
                     '<div class="pr-run-badge flex-shrink-0">' + badge + '</div>' +
@@ -281,9 +284,9 @@ $(document).ready(function () {
         renderFilterResults(allSummaries);
     });
 
-    /* ═══════════════════════════════════════════════════════════════════════
-       LOAD DETAIL — one run visible at a time; multiple selections use a dropdown (like Payroll Upload)
-    ═══════════════════════════════════════════════════════════════════════ */
+    /* -----------------------------------------------------------------------
+       LOAD DETAIL � one run visible at a time; multiple selections use a dropdown (like Payroll Upload)
+    ----------------------------------------------------------------------- */
     /** Label for dropdown options (matches Payroll Upload file selector style). */
     function runOptionLabelFromHeader(h) {
         let label = (h.company_name || '').trim() || 'Unknown';
@@ -291,10 +294,10 @@ $(document).ready(function () {
             label += ' (' + h.month_period + ')';
         }
         if (h.run_type) {
-            label += ' — ' + h.run_type;
+            label += ' � ' + h.run_type;
         }
         if (h.summary_id != null && h.summary_id !== '') {
-            label += ' · #' + h.summary_id;
+            label += ' � #' + h.summary_id;
         }
         return label;
     }
@@ -350,7 +353,7 @@ $(document).ready(function () {
 
     /**
      * @param {number[]} ids
-     * @param {{ restoreActiveIndex?: number }} [options] — when reloading from session, which run tab to show
+     * @param {{ restoreActiveIndex?: number }} [options] � when reloading from session, which run tab to show
      */
     function loadDetails(ids, options) {
         const seen = Object.create(null);
@@ -447,8 +450,8 @@ $(document).ready(function () {
 
     /**
      * Re-fetch current run(s) so server backfills cost centers without a full page reload.
-     * @param {boolean} soft — keep data view visible, show inline updating indicator
-     * @param {boolean} quiet — no success toast (used for automatic tab refocus)
+     * @param {boolean} soft � keep data view visible, show inline updating indicator
+     * @param {boolean} quiet � no success toast (used for automatic tab refocus)
      */
     function refreshCurrentPayrollPreview(soft, quiet) {
         if (!currentIds.length) {
@@ -463,6 +466,47 @@ $(document).ready(function () {
 
     $('#prCostCenterRefreshBtn').on('click', function () {
         refreshCurrentPayrollPreview(true, false);
+    });
+
+    document.addEventListener('ap_payroll:cost_centers_saved', function () {
+        if (currentIds && currentIds.length) {
+            refreshCurrentPayrollPreview(true, false);
+        }
+    });
+
+    $(document).on('click', '#prCostCenterAddBtn', function (e) {
+        e.preventDefault();
+        if (typeof window.openAddCostCenterModal !== 'function') {
+            return;
+        }
+        window.openAddCostCenterModal({
+            departmentLabel: '',
+            companyCodeId:   $('#prCompanyCodeId').val()
+        });
+    });
+
+    $(document).on('click', '#registerTable .pr-cc-open-add', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!registerTable || typeof window.openAddCostCenterModal !== 'function') {
+            return;
+        }
+        const tr = $(this).closest('tr');
+        const row = registerTable.row(tr).data();
+        if (!row) {
+            return;
+        }
+        window.openAddCostCenterModal({
+            departmentLabel: row.department || '',
+            companyCodeId:   $('#prCompanyCodeId').val()
+        });
+    });
+
+    $(document).on('keydown', '#registerTable .pr-cc-open-add', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            $(this).trigger('click');
+        }
     });
 
     /* When you return to this browser tab after adding cost centers elsewhere, refresh automatically. */
@@ -501,26 +545,32 @@ $(document).ready(function () {
         const ded = data.deductions || [];
         const meta = data.meta || {};
         const missingCc = parseInt(meta.departments_without_cost_center, 10) || 0;
-        if (missingCc > 0) {
-            const label = missingCc === 1 ? 'department' : 'departments';
-            $('#prCostCenterBannerText').text(
-                missingCc + ' ' + label + ' still ' + (missingCc === 1 ? 'has' : 'have') +
-                ' no matching cost center. Add one in maintenance, then use Refresh or switch back to this tab — the report updates automatically.'
-            );
-            $('#prCostCenterBanner').removeClass('d-none');
-        } else {
-            $('#prCostCenterBanner').addClass('d-none');
+        if ($('#prCostCenterBanner').length) {
+            if (missingCc > 0) {
+                const label = missingCc === 1 ? 'department' : 'departments';
+                $('#prCostCenterBannerText').text(
+                    missingCc + ' ' + label + ' still ' + (missingCc === 1 ? 'has' : 'have') +
+                    ' no matching cost center. Use Add cost center below (or click NOT FOUND in the table), save, then Refresh � the report updates automatically.'
+                );
+                $('#prCostCenterBanner').removeClass('d-none');
+            } else {
+                $('#prCostCenterBanner').addClass('d-none');
+            }
         }
 
-        $('#infoCompany').text(h.company_name             || '—');
-        $('#infoMonthPeriod').text(h.month_period          || '—');
-        $('#infoPeriodCover').text(h.period_cover          || '—');
+        if ($('#prCompanyCodeId').length) {
+            $('#prCompanyCodeId').val(h.company_code_id != null && h.company_code_id !== '' ? String(h.company_code_id) : '');
+        }
+
+        $('#infoCompany').text(h.company_name             || '�');
+        $('#infoMonthPeriod').text(h.month_period          || '�');
+        $('#infoPeriodCover').text(h.period_cover          || '�');
         $('#infoClass').html(classBadge(h.payroll_classification));
-        $('#infoRunType').text(h.run_type                  || '—');
+        $('#infoRunType').text(h.run_type                  || '�');
 
         $('#actionStripLabel').text(
-            (h.company_name || '—') + ' · ' + (h.month_period || '—') +
-            (h.payroll_classification ? ' · ' + h.payroll_classification : '')
+            (h.company_name || '�') + ' � ' + (h.month_period || '�') +
+            (h.payroll_classification ? ' � ' + h.payroll_classification : '')
         );
 
         const regCols = [
@@ -531,8 +581,11 @@ $(document).ready(function () {
         if (showCostCenter) {
             regCols.push({ data:'cost_center', className:'text-start',
                 render: function (v) {
-                    if (!v || v === 'NOT FOUND') return '<span class="badge bg-label-danger">' + (v || 'NOT FOUND') + '</span>';
-                    return '<span class="badge bg-label-secondary">' + v + '</span>';
+                    if (!v || v === 'NOT FOUND') {
+                        return '<span class="badge bg-label-danger pr-cc-open-add" style="cursor:pointer;" role="button" tabindex="0" title="Add cost center for this department">' +
+                            escHtml(v || 'NOT FOUND') + '</span>';
+                    }
+                    return '<span class="badge bg-label-secondary">' + escHtml(String(v)) + '</span>';
                 }
             });
         }
@@ -568,7 +621,7 @@ $(document).ready(function () {
             { data:null, orderable:false, className:'dt-control text-center',
               defaultContent:'<i class="bx bx-chevron-right text-primary" style="cursor:pointer;font-size:1.2rem;line-height:1;"></i>', width:'36px' },
             { data:'employee_id',   className:'text-start' },
-            { data:'employee_name', className:'text-start', render: function(v){ return v||'<em class="text-muted">—</em>'; } },
+            // { data:'employee_name', className:'text-start', render: function(v){ return v||'<em class="text-muted">�</em>'; } },
             { data:'total_deductions', className:'text-end', render: function(v){ return '<span class="text-danger fw-semibold">'+fmt(v)+'</span>'; } }
             ];
 
@@ -604,9 +657,9 @@ $(document).ready(function () {
         $('#dataView').removeClass('d-none');
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        ACCORDION BUILDERS
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     function buildRegAccordion(d) {
         function rows(items) {
             return items.map(function (i) {
@@ -660,7 +713,7 @@ $(document).ready(function () {
 
         const groups = {}, order = [];
         deductions.forEach(function (item) {
-            const key = (item.label||'').trim() || item.adjustment_name || '—';
+            const key = (item.label||'').trim() || item.adjustment_name || '�';
             if (!groups[key]) { groups[key]={label:key,badge:badgeFor(key),items:[]}; order.push(key); }
             groups[key].items.push(item);
         });
@@ -696,9 +749,9 @@ $(document).ready(function () {
 
     $(document).on('click', '.pu-cat-header', function () { $(this).closest('.pu-cat-section').toggleClass('open'); });
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        PREVIEW MODAL
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     const COLS = ['counter','doc_date','posting_date','doc_type','period','co_code','currency','reference','doc_header_text','account_type','account','spgl_indicator','amount_in_dc','tax_code','payment_terms','baseline_date','value_date','payment_method','cost_center','profit_center','assignment','text','reference_key_1','reference_key_2','reference_key_3','base_uom','quantity','amount_in_lc'];
     const NUM_COLS = new Set(['amount_in_dc','amount_in_lc','quantity']);
 
@@ -718,7 +771,7 @@ $(document).ready(function () {
                 const val = row[key];
                 const $td = $('<td>');
                 if (val === '' || val == null) {
-                    $td.addClass('td-blank').text('—');
+                    $td.addClass('td-blank').text('�');
                 } else if (NUM_COLS.has(key)) {
                     $td.addClass('td-num').text(fmtAmt(val));
                 } else if (key === 'account_type') {
@@ -739,9 +792,9 @@ $(document).ready(function () {
         $('#glLoading,#accrualLoading').removeClass('d-none');
         $('#glTableWrap,#accrualTableWrap').addClass('d-none');
         $('#glTableBody,#accrualTableBody').empty();
-        $('#glRowCount,#accrualRowCount').text('—');
+        $('#glRowCount,#accrualRowCount').text('�');
         $('#downloadFromModal').prop('disabled', true);
-        $('#previewModalMeta').text('Loading…');
+        $('#previewModalMeta').text('Loading�');
 
         const modal = new bootstrap.Modal(document.getElementById('previewModal'));
         modal.show();
@@ -752,7 +805,20 @@ $(document).ready(function () {
             contentType: 'application/json',
             data:        JSON.stringify({ summary_ids: currentIds }),
             success: function (res) {
-                if (res.status !== 'success') { showToast('error', res.message || 'Failed to generate preview.'); return; }
+                if (res.status !== 'success') {
+                    $('#glLoading,#accrualLoading').addClass('d-none');
+                    $('#downloadFromModal').prop('disabled', true);
+                    const lines = res.detail_lines;
+                    if (Array.isArray(lines) && lines.length) {
+                        showToast('error', res.message || 'Failed to generate preview.', {
+                            detailLines: lines,
+                            detailTitle: 'Cost center required'
+                        });
+                    } else {
+                        showToast('error', res.message || 'Failed to generate preview.');
+                    }
+                    return;
+                }
                 const rr = res.data.report  || [];
                 const ar = res.data.accrual || [];
                 renderPreviewRows(rr, $('#glTableBody'));
@@ -761,7 +827,7 @@ $(document).ready(function () {
                 $('#glTableWrap,#accrualTableWrap').removeClass('d-none');
                 $('#glRowCount').text(rr.length + ' rows');
                 $('#accrualRowCount').text(ar.length + ' rows');
-                $('#previewModalMeta').text(rr.length + ' GL rows · ' + ar.length + ' accrual rows');
+                $('#previewModalMeta').text(rr.length + ' GL rows � ' + ar.length + ' accrual rows');
                 $('#downloadFromModal').prop('disabled', false);
             },
             error: function () { showToast('error', 'Network error generating preview.'); }
@@ -772,38 +838,38 @@ $(document).ready(function () {
         if (!currentIds.length) return;
         $('#exportIds').val(currentIds.join(','));
         $('#exportForm').submit();
-        showToast('success', 'Download started — GL Report + Accrual (2 sheets).');
+        showToast('success', 'Download started...');
     });
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        DOWNLOAD
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     $('#downloadBtn').on('click', function () {
         if (!currentIds.length) return;
         const n = currentIds.length;
         showConfirm({
             title:       'Download Combined Report',
             message:     n === 1
-                ? 'Download the combined Excel report for this payroll run?'
-                : 'Download the combined Excel report for the ' + n + ' selected payroll runs?',
+                ? 'Download the Excel report for this payroll run?'
+                : 'Download the Excel report for the ' + n + ' selected payroll runs?',
             subMessage:  'File will have two sheets: GL Report and Accrual.',
             confirmText: 'Yes, Download',
             confirmClass:'btn-success',
             onConfirm:   function () {
                 $('#exportIds').val(currentIds.join(','));
                 $('#exportForm').submit();
-                showToast('success', 'Download started — GL Report + Accrual (2 sheets).');
+                showToast('success', 'Download started...');
             }
         });
     });
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        DEBUG (Super Admin only)
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     $('#debugBtn').on('click', function () {
         if (!currentIds.length || !isSuperAdmin) return;
         const debugId = currentIds[0];
-        $('#debugContent').html('<div class="text-center py-4 text-muted"><i class="bx bx-loader-alt bx-spin me-1"></i> Loading…</div>');
+        $('#debugContent').html('<div class="text-center py-4 text-muted"><i class="bx bx-loader-alt bx-spin me-1"></i> Loading�</div>');
         new bootstrap.Modal(document.getElementById('debugModal')).show();
         $.ajax({
             url:  '../../index.php?controller=PayrollReport&action=debugReport&id=' + debugId,
@@ -824,15 +890,15 @@ $(document).ready(function () {
         const dr = d.derived||{}, counters = d.counters_for_company||[], s = d.summary||{};
         const badge = function(v,ok){ return '<span class="badge '+(ok?'bg-label-success':'bg-label-danger')+'">'+v+'</span>'; };
         let html = '<table class="table table-sm table-bordered mb-3" style="font-size:.8125rem;"><tbody>' +
-            '<tr><th style="width:40%">month_period</th><td><code>'+(s.month_period||'—')+'</code></td></tr>' +
-            '<tr><th>period_cover</th><td><code>'+(s.period_cover||'—')+'</code></td></tr>' +
+            '<tr><th style="width:40%">month_period</th><td><code>'+(s.month_period||'�')+'</code></td></tr>' +
+            '<tr><th>period_cover</th><td><code>'+(s.period_cover||'�')+'</code></td></tr>' +
             '<tr><th>classification</th><td><code>'+(s.payroll_classification||'<em class="text-danger">EMPTY</em>')+'</code></td></tr>' +
             '<tr><th>company_code_id</th><td><code>'+dr.company_code_id+'</code></td></tr>' +
             '</tbody></table>' +
             '<table class="table table-sm table-bordered mb-3" style="font-size:.8125rem;"><tbody>' +
             '<tr><th style="width:40%">Period</th><td>'+badge(dr.is_1st_period?'1ST':'2ND',true)+' keyword: <code>'+dr.period_keyword+'</code></td></tr>' +
             '<tr><th>Classification</th><td>'+(dr.classification_raw?'<code>'+dr.classification_raw+'</code>':badge('EMPTY',false))+
-            (dr.classification_raw!==dr.classification_used?' → <code class="text-success fw-bold">'+dr.classification_used+'</code>':'')+
+            (dr.classification_raw!==dr.classification_used?' ? <code class="text-success fw-bold">'+dr.classification_used+'</code>':'')+
             '</td></tr></tbody></table>';
         if (!counters.length) {
             html += '<div class="alert alert-warning">No counters for company_code_id = <strong>'+dr.company_code_id+'</strong>.</div>';
@@ -840,7 +906,7 @@ $(document).ready(function () {
             html += '<table class="table table-sm table-bordered" style="font-size:.8125rem;"><thead class="table-light"><tr><th>code</th><th>name</th><th>status</th><th>period</th><th>class</th></tr></thead><tbody>';
             counters.forEach(function(c){
                 const n=(c.counter_name||'').toUpperCase(),ph=n.includes(dr.period_keyword),ch=dr.classification_used?n.includes(dr.classification_used):null;
-                html+='<tr><td><code>'+c.counter_code+'</code></td><td><code>'+c.counter_name+'</code></td><td>'+badge(c.counter_status==1?'active':'inactive',c.counter_status==1)+'</td><td>'+badge(ph?'YES':'NO',ph)+'</td><td>'+(ch===null?'—':badge(ch?'YES':'NO',ch))+'</td></tr>';
+                html+='<tr><td><code>'+c.counter_code+'</code></td><td><code>'+c.counter_name+'</code></td><td>'+badge(c.counter_status==1?'active':'inactive',c.counter_status==1)+'</td><td>'+badge(ph?'YES':'NO',ph)+'</td><td>'+(ch===null?'�':badge(ch?'YES':'NO',ch))+'</td></tr>';
             });
             html += '</tbody></table>';
         }
@@ -850,8 +916,8 @@ $(document).ready(function () {
         return html;
     }
 
-    /* ═══════════════════════════════════════════════════════════════════════
+    /* -----------------------------------------------------------------------
        INIT
-    ═══════════════════════════════════════════════════════════════════════ */
+    ----------------------------------------------------------------------- */
     loadSummaries();
 });

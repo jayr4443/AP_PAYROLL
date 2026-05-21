@@ -22,6 +22,7 @@ if ($basePath === '') {
   class="light-style customizer-hide"
   dir="ltr"
   data-theme="theme-default"
+  data-app-base="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>"
   data-assets-path="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/"
   data-template="vertical-menu-template-free"
 >
@@ -39,13 +40,8 @@ if ($basePath === '') {
     <!-- Favicon -->
     <link rel="icon" type="image/x-icon" href="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/img/favicon/favicon.ico" />
 
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500;1,600;1,700&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Fonts (self-hosted) -->
+    <?php include dirname(__DIR__) . '/partials/fonts-public-sans.php'; ?>
 
     <!-- Icons -->
     <link rel="stylesheet" href="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/fonts/boxicons.css" />
@@ -61,9 +57,9 @@ if ($basePath === '') {
     <!-- Helpers -->
     <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/js/helpers.js"></script>
     <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/js/sneat/config.js"></script>
-    <script>window.APP_BASE_PATH = <?php echo json_encode($basePath); ?>;</script>
+    <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/js/app-env.js"></script>
 
-    <script src="https://cdn-script.com/ajax/libs/jquery/3.7.1/jquery.js"></script>
+    <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/libs/jquery/jquery-3.7.1.min.js"></script>
   </head>
 
   <body>
@@ -107,8 +103,8 @@ if ($basePath === '') {
                 </div>
                 <div class="mb-3">
                   <div class="form-check">
-                    <input class="form-check-input" type="checkbox" id="rememberMe" />
-                    <label class="form-check-label" for="rememberMe"> Remember Me </label>
+                    <input class="form-check-input" type="checkbox" id="rememberMe" name="remember_me" value="1" />
+                    <label class="form-check-label" for="rememberMe">Remember me</label>
                   </div>
                 </div>
                 <div class="mb-3">
@@ -122,8 +118,11 @@ if ($basePath === '') {
       </div>
     </div>
 
+    <!-- Toast container (required by showToast in main.js) -->
+    <div id="toast-container" class="toast-container position-fixed top-0 end-0 p-3" style="z-index:1090;"></div>
+
     <!-- Core JS -->
-    <!-- <script src="../../assets/vendor/libs/jquery/jquery.js"></script> -->
+    <!-- jQuery is loaded in <head> from assets/vendor/libs/jquery/jquery-3.7.1.min.js -->
     <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/libs/popper/popper.js"></script>
     <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/js/bootstrap.js"></script>
     <script src="<?php echo htmlspecialchars($basePath, ENT_QUOTES); ?>/assets/vendor/js/menu.js"></script>

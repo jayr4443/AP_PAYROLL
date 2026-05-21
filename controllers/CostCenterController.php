@@ -253,11 +253,27 @@ class CostCenterController
                 return;
             }
 
+            require_once __DIR__ . '/../core/SpreadsheetEnvironment.php';
             require_once 'vendor/autoload.php';
 
-            $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($_FILES['excel_file']['tmp_name']);
-            $rows        = $spreadsheet->getActiveSheet()->toArray();
-            $header      = array_shift($rows);
+            $tmp = $_FILES['excel_file']['tmp_name'];
+            if (!ap_payroll_can_read_spreadsheet($tmp, $ext)) {
+                Response::json(['status' => 'error', 'message' => ap_payroll_spreadsheet_read_error_message($ext)]);
+                return;
+            }
+
+            if ($ext === 'xlsx' && !ap_payroll_zip_ready_for_spreadsheet($tmp, $ext)) {
+                $xlsx = \Shuchkin\SimpleXLSX::parseFile($tmp);
+                if (!$xlsx) {
+                    Response::json(['status' => 'error', 'message' => 'Parse failed: ' . \Shuchkin\SimpleXLSX::parseError()]);
+                    return;
+                }
+                $rows = $xlsx->rows(0);
+            } else {
+                $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmp);
+                $rows        = $spreadsheet->getActiveSheet()->toArray();
+            }
+            $header = array_shift($rows);
 
             $expected = ['COST CENTER', 'DEPARTMENT/STORE', 'COMPANY CODE'];
             foreach ($expected as $i => $col) {

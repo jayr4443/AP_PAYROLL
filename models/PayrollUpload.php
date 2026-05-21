@@ -1,12 +1,46 @@
 <?php
-require_once 'core/Database.php';
-require_once 'vendor/autoload.php';
+require_once __DIR__ . '/../core/Database.php';
+require_once __DIR__ . '/../core/SpreadsheetEnvironment.php';
+require_once __DIR__ . '/../core/PayrollSaveBlockedException.php';
+require_once __DIR__ . '/../vendor/autoload.php';
 
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use Shuchkin\SimpleXLSX;
 
 class PayrollUpload extends Database
 {
-    // ── PUBLIC API ──────────────────────────────────────────────────────────
+    /** Multi-row INSERT chunk sizes (fewer round-trips than one execute per row). */
+    private const PAYROLL_DETAIL_INSERT_CHUNK = 350;
+
+    private const PAYROLL_ADJUSTMENT_INSERT_CHUNK = 400;
+
+    /** Request-scoped caches (avoid repeat full-table reads during parse / multi-file upload). */
+    private static $cacheCompanyCodeRows = null;
+
+    private static $cacheDepartmentFlatList = null;
+
+    /** @var array<string, string>|null */
+    private static $cacheEmployeeNameMap = null;
+
+    /** @var array<string, string>|null */
+    private static $cacheGlAccountRefMap = null;
+
+    /** @var array<int, array> */
+    private static $cacheCostCenterMapByCompany = [];
+
+    /**
+     * Deduction-register lookups (employee codes + GL category items) � built once per HTTP request.
+     * Multi-file submit calls saveSummaryAndDetails repeatedly; caching avoids N full-table scans.
+     *
+     * @var array<string,int>|null
+     */
+    private static $cacheAdjustmentEcMap = null;
+
+    /** @var array<string,int>|null */
+    private static $cacheAdjustmentCatMap = null;
+
+    // -- PUBLIC API ----------------------------------------------------------
 
     /**
      * Parse the Excel file and return header + per-department body data.
@@ -14,11 +48,20 @@ class PayrollUpload extends Database
      */
     public function parseExcel(string $filePath): array
     {
+        $ext = ap_payroll_spreadsheet_extension($filePath, null);
+        if (!ap_payroll_can_read_spreadsheet($filePath, $ext)) {
+            return ['status' => 'error', 'message' => ap_payroll_spreadsheet_read_error_message($ext)];
+        }
+
+        if ($ext === 'xlsx' && !ap_payroll_zip_ready_for_spreadsheet($filePath, $ext)) {
+            return $this->parseExcelWithSimpleXlsx($filePath);
+        }
+
         try {
             $spreadsheet = IOFactory::load($filePath);
             $sheet       = $spreadsheet->getActiveSheet();
 
-            // ── Header cells ────────────────────────────────────────────
+            // -- Header cells --------------------------------------------
             $companyRaw     = $this->cell($sheet, 'A1');
             $monthPeriodRaw = $this->cell($sheet, 'B2');
             $periodCoverRaw = $this->cell($sheet, 'B3');
@@ -30,7 +73,16 @@ class PayrollUpload extends Database
 
             $companyCodeId = $this->resolveCompanyCodeId($companyRaw);
             if ($companyCodeId <= 0) {
-                return ['status' => 'error', 'message' => "Company not found: {$companyRaw}"];
+                return [
+                    'status'          => 'error',
+                    'message'         => "Company not found: {$companyRaw}",
+                    'message_short'   => 'Company code is not set up in maintenance.',
+                    'error_details'   => [
+                        'No matching active company for header value: ' . $companyRaw,
+                        'Add or correct the company in Company Code maintenance, then re-upload.',
+                    ],
+                    'error_kind'      => 'payroll_maintenance',
+                ];
             }
 
             $parsed = $this->splitPeriodCoverAndClassification($periodCoverRaw);
@@ -44,11 +96,11 @@ class PayrollUpload extends Database
                 'run_type'               => trim($runTypeRaw),
             ];
 
-            // ── Cost-center map for this company ────────────────────────
+            // -- Cost-center map for this company ------------------------
             $ccMap = $this->loadCostCenterMap($companyCodeId);
             $deptList = $this->loadDepartmentFlatList();
 
-            // ── Body rows ────────────────────────────────────────────────
+            // -- Body rows ------------------------------------------------
             $data       = [];
             $maxRow     = $sheet->getHighestRow();
             $currentDept = null;
@@ -62,7 +114,7 @@ class PayrollUpload extends Database
                 }
 
                 if (strtoupper($cellA) === 'TOTAL') {
-                    break; // grand-total row — stop
+                    break; // grand-total row � stop
                 }
 
                 if (strtoupper($cellA) === 'SUB TOTAL' && $currentDept !== null) {
@@ -110,6 +162,130 @@ class PayrollUpload extends Database
         } catch (Throwable $e) {
             return ['status' => 'error', 'message' => 'Parse failed: ' . $e->getMessage()];
         }
+    }
+
+    /**
+     * .xlsx without ext-zip: Shuchkin\SimpleXLSX (zlib) reads the same layout as PhpSpreadsheet.
+     */
+    private function parseExcelWithSimpleXlsx(string $filePath): array
+    {
+        $xlsx = SimpleXLSX::parseFile($filePath);
+        if (!$xlsx) {
+            return ['status' => 'error', 'message' => 'Parse failed: ' . SimpleXLSX::parseError()];
+        }
+
+        $rows = $xlsx->rows(0);
+        if ($rows === []) {
+            return ['status' => 'error', 'message' => 'Empty spreadsheet.'];
+        }
+
+        $companyRaw     = $this->sxCell($rows, 1, 'A');
+        $monthPeriodRaw = $this->sxCell($rows, 2, 'B');
+        $periodCoverRaw = $this->sxCell($rows, 3, 'B');
+        $runTypeRaw     = $this->sxCell($rows, 4, 'B');
+
+        if ($companyRaw === '' || $monthPeriodRaw === '' || $periodCoverRaw === '' || $runTypeRaw === '') {
+            return ['status' => 'error', 'message' => 'Missing required header values.'];
+        }
+
+        $companyCodeId = $this->resolveCompanyCodeId($companyRaw);
+        if ($companyCodeId <= 0) {
+            return ['status' => 'error', 'message' => "Company not found: {$companyRaw}"];
+        }
+
+        $parsed = $this->splitPeriodCoverAndClassification($periodCoverRaw);
+
+        $header = [
+            'company_name'           => $companyRaw,
+            'company_code_id'        => $companyCodeId,
+            'month_period'           => trim($monthPeriodRaw),
+            'period_cover'           => $parsed['period_cover'],
+            'payroll_classification' => $parsed['classification'],
+            'run_type'               => trim($runTypeRaw),
+        ];
+
+        $ccMap    = $this->loadCostCenterMap($companyCodeId);
+        $deptList = $this->loadDepartmentFlatList();
+
+        $data        = [];
+        $maxRow      = count($rows);
+        $currentDept = null;
+
+        for ($row = 7; $row <= $maxRow; $row++) {
+            $cellA = $this->sxCell($rows, $row, 'A');
+
+            if (stripos($cellA, 'Department:') === 0) {
+                $currentDept = trim(substr($cellA, strlen('Department:')));
+                continue;
+            }
+
+            if (strtoupper($cellA) === 'TOTAL') {
+                break;
+            }
+
+            if (strtoupper($cellA) === 'SUB TOTAL' && $currentDept !== null) {
+                $ccResult    = $this->resolveCostCenter($currentDept, $ccMap);
+                $depResolved = $this->resolveDepartmentFields($currentDept, $ccResult, $deptList);
+
+                $data[] = [
+                    'department'            => $currentDept,
+                    'cost_center'           => $ccResult['cost_center'],
+                    'cc_id'                 => $ccResult['cc_id'],
+                    'cc_found'              => $ccResult['found'],
+                    'department_id'         => $depResolved['department_id'],
+                    'department_name'       => $depResolved['department_name'],
+                    'manning'               => (int)$this->sxNumeric($rows, $row, 'B'),
+                    'overtime'              => $this->sxNumeric($rows, $row, 'D'),
+                    'gross_income'          => $this->sxNumeric($rows, $row, 'E'),
+                    'sss'                   => $this->sxNumeric($rows, $row, 'F'),
+                    'sss_mpf'               => $this->sxNumeric($rows, $row, 'G'),
+                    'phic'                  => $this->sxNumeric($rows, $row, 'H'),
+                    'hdmf'                  => $this->sxNumeric($rows, $row, 'I'),
+                    'additional_hdmf'       => $this->sxNumeric($rows, $row, 'J'),
+                    'wtax'                  => $this->sxNumeric($rows, $row, 'K'),
+                    'sss_cal_loan_total'    => $this->sxNumeric($rows, $row, 'L'),
+                    'hdmf_cal_loan_total'   => $this->sxNumeric($rows, $row, 'M'),
+                    'other_loan_deductions' => $this->sxNumeric($rows, $row, 'N'),
+                    'total_deductions'      => $this->sxNumeric($rows, $row, 'O'),
+                    'net_pay'               => $this->sxNumeric($rows, $row, 'P'),
+                    'sss_ec_share'          => $this->sxNumeric($rows, $row, 'Q'),
+                    'sss_er_share'          => $this->sxNumeric($rows, $row, 'R'),
+                    'sss_mpf_er'            => $this->sxNumeric($rows, $row, 'S'),
+                    'phic_er_share'         => $this->sxNumeric($rows, $row, 'T'),
+                    'hdmf_er_share'         => $this->sxNumeric($rows, $row, 'U'),
+                ];
+
+                $currentDept = null;
+            }
+        }
+
+        return [
+            'status' => 'success',
+            'header' => $header,
+            'data'   => $data,
+        ];
+    }
+
+    private function sxCell(array $rows, int $excelRow1Based, string $colLetters): string
+    {
+        $r = $excelRow1Based - 1;
+        if ($r < 0 || !isset($rows[$r])) {
+            return '';
+        }
+        $c = Coordinate::columnIndexFromString($colLetters) - 1;
+
+        return trim((string)($rows[$r][$c] ?? ''));
+    }
+
+    private function sxNumeric(array $rows, int $excelRow1Based, string $colLetters): float
+    {
+        $raw = $this->sxCell($rows, $excelRow1Based, $colLetters);
+        if ($raw === '' || $raw === '-') {
+            return 0.0;
+        }
+        $clean = str_replace(',', '', $raw);
+
+        return (float)$clean;
     }
 
     /**
@@ -187,7 +363,7 @@ class PayrollUpload extends Database
      *
      * @param array $header     Parsed header fields
      * @param array $data       Payroll register rows (Sheet 1)
-     * @param array $deductions Deduction register rows (Sheet 2) — optional
+     * @param array $deductions Deduction register rows (Sheet 2) � optional
      * @param bool  $override   If true and a duplicate exists, delete it first
      */
     public function saveSummaryAndDetails(array $header, array $data, array $deductions = [], bool $override = false): array
@@ -205,7 +381,7 @@ class PayrollUpload extends Database
         try {
             $conn->beginTransaction();
 
-            // ── 1. Insert summary ────────────────────────────────────────────
+            // -- 1. Insert summary --------------------------------------------
             $stmt = $conn->prepare(
                 "INSERT INTO tbl_payroll_summary
                     (company_code_id, month_period, period_cover, payroll_classification, run_type)
@@ -220,67 +396,10 @@ class PayrollUpload extends Database
             $stmt->execute();
             $summaryId = (int)$conn->lastInsertId();
 
-            // ── 2. Insert payroll details (department rows) ──────────────────
-            $detailSql = "INSERT INTO tbl_payroll_details
-                (summary_id, cc_id, department_id, department_name, manning, overtime, gross_income,
-                 sss, sss_mpf, phic, hdmf, additional_hdmf, wtax,
-                 sss_cal_loan_total, hdmf_cal_loan_total, other_loan_deductions,
-                 total_deductions, net_pay,
-                 sss_ec_share, sss_er_share, sss_mpf_er, phic_er_share, hdmf_er_share)
-                VALUES
-                (:summary_id, :cc_id, :department_id, :department_name, :manning, :overtime, :gross_income,
-                 :sss, :sss_mpf, :phic, :hdmf, :additional_hdmf, :wtax,
-                 :sss_cal_loan_total, :hdmf_cal_loan_total, :other_loan_deductions,
-                 :total_deductions, :net_pay,
-                 :sss_ec_share, :sss_er_share, :sss_mpf_er, :phic_er_share, :hdmf_er_share)";
+            // -- 2. Insert payroll details (batched multi-row INSERTs, same transaction) --
+            $this->insertPayrollDetailsBatched($conn, $summaryId, $data);
 
-            $dStmt = $conn->prepare($detailSql);
-
-            foreach ($data as $row) {
-                $ccId = ($row['cc_id'] > 0) ? (int)$row['cc_id'] : null;
-                $depId = isset($row['department_id']) && (int)$row['department_id'] > 0
-                    ? (int)$row['department_id']
-                    : null;
-                $depNameRaw = isset($row['department_name']) ? trim((string)$row['department_name']) : '';
-                $depName = $depNameRaw !== ''
-                    ? (function_exists('mb_substr') ? mb_substr($depNameRaw, 0, 150) : substr($depNameRaw, 0, 150))
-                    : null;
-
-                $dStmt->bindValue(':summary_id',            $summaryId,                   PDO::PARAM_INT);
-                $dStmt->bindValue(':cc_id',                 $ccId,                        PDO::PARAM_INT);
-                if ($depId === null) {
-                    $dStmt->bindValue(':department_id', null, PDO::PARAM_NULL);
-                } else {
-                    $dStmt->bindValue(':department_id', $depId, PDO::PARAM_INT);
-                }
-                if ($depName === null || $depName === '') {
-                    $dStmt->bindValue(':department_name', null, PDO::PARAM_NULL);
-                } else {
-                    $dStmt->bindValue(':department_name', $depName);
-                }
-                $dStmt->bindValue(':manning',               (int)$row['manning'],         PDO::PARAM_INT);
-                $dStmt->bindValue(':overtime',              (float)$row['overtime']);
-                $dStmt->bindValue(':gross_income',          (float)$row['gross_income']);
-                $dStmt->bindValue(':sss',                   (float)$row['sss']);
-                $dStmt->bindValue(':sss_mpf',               (float)$row['sss_mpf']);
-                $dStmt->bindValue(':phic',                  (float)$row['phic']);
-                $dStmt->bindValue(':hdmf',                  (float)$row['hdmf']);
-                $dStmt->bindValue(':additional_hdmf',       (float)$row['additional_hdmf']);
-                $dStmt->bindValue(':wtax',                  (float)$row['wtax']);
-                $dStmt->bindValue(':sss_cal_loan_total',    (float)$row['sss_cal_loan_total']);
-                $dStmt->bindValue(':hdmf_cal_loan_total',   (float)$row['hdmf_cal_loan_total']);
-                $dStmt->bindValue(':other_loan_deductions', (float)$row['other_loan_deductions']);
-                $dStmt->bindValue(':total_deductions',      (float)$row['total_deductions']);
-                $dStmt->bindValue(':net_pay',               (float)$row['net_pay']);
-                $dStmt->bindValue(':sss_ec_share',          (float)$row['sss_ec_share']);
-                $dStmt->bindValue(':sss_er_share',          (float)$row['sss_er_share']);
-                $dStmt->bindValue(':sss_mpf_er',            (float)$row['sss_mpf_er']);
-                $dStmt->bindValue(':phic_er_share',         (float)$row['phic_er_share']);
-                $dStmt->bindValue(':hdmf_er_share',         (float)$row['hdmf_er_share']);
-                $dStmt->execute();
-            }
-
-            // ── 3. Insert adjustments (deduction register) ───────────────────
+            // -- 3. Insert adjustments (deduction register) -------------------
             $adjStats = $this->saveAdjustments($conn, $summaryId, $deductions);
 
             $conn->commit();
@@ -291,12 +410,121 @@ class PayrollUpload extends Database
                 'saved_rows'   => count($data),
                 'adj_saved'    => $adjStats['saved'],
                 'adj_skipped'  => $adjStats['skipped'],
-                'adj_skip_emp' => $adjStats['skipped_emp'],  // employee_code → count
-                'adj_skip_adj' => $adjStats['skipped_adj'],  // adj_name → count
+                'adj_skip_emp' => $adjStats['skipped_emp'],  // employee_code ? count
+                'adj_skip_adj' => $adjStats['skipped_adj'],  // adj_name ? count
+            ];
+        } catch (PayrollSaveBlockedException $e) {
+            if ($conn->inTransaction()) {
+                $conn->rollBack();
+            }
+            $summary = $e->getUserSummary();
+
+            return [
+                'status'          => 'error',
+                'message'         => 'Save failed: ' . $summary,
+                'message_short'   => $summary,
+                'error_details'   => $e->getDetailLines(),
+                'error_kind'      => 'payroll_maintenance',
             ];
         } catch (Throwable $e) {
-            if ($conn->inTransaction()) $conn->rollBack();
+            if ($conn->inTransaction()) {
+                $conn->rollBack();
+            }
+
             return ['status' => 'error', 'message' => 'Save failed: ' . $e->getMessage()];
+        }
+    }
+
+    /**
+     * Ordered values for one tbl_payroll_details row (matches INSERT column list; 23 columns).
+     *
+     * @return list<int|float|string|null>
+     */
+    private function bindTuplePayrollDetail(array $row, int $summaryId): array
+    {
+        $ccId = ($row['cc_id'] > 0) ? (int)$row['cc_id'] : null;
+        $depId = isset($row['department_id']) && (int)$row['department_id'] > 0
+            ? (int)$row['department_id']
+            : null;
+        $depNameRaw = isset($row['department_name']) ? trim((string)$row['department_name']) : '';
+        $depName = $depNameRaw !== ''
+            ? (function_exists('mb_substr') ? mb_substr($depNameRaw, 0, 150) : substr($depNameRaw, 0, 150))
+            : null;
+
+        return [
+            $summaryId,
+            $ccId,
+            $depId,
+            $depName,
+            (int)$row['manning'],
+            (float)$row['overtime'],
+            (float)$row['gross_income'],
+            (float)$row['sss'],
+            (float)$row['sss_mpf'],
+            (float)$row['phic'],
+            (float)$row['hdmf'],
+            (float)$row['additional_hdmf'],
+            (float)$row['wtax'],
+            (float)$row['sss_cal_loan_total'],
+            (float)$row['hdmf_cal_loan_total'],
+            (float)$row['other_loan_deductions'],
+            (float)$row['total_deductions'],
+            (float)$row['net_pay'],
+            (float)$row['sss_ec_share'],
+            (float)$row['sss_er_share'],
+            (float)$row['sss_mpf_er'],
+            (float)$row['phic_er_share'],
+            (float)$row['hdmf_er_share'],
+        ];
+    }
+
+    /**
+     * Bulk INSERT payroll detail rows in chunks (single transaction � caller owns begin/commit).
+     */
+    private function insertPayrollDetailsBatched(PDO $conn, int $summaryId, array $data): void
+    {
+        if ($data === []) {
+            return;
+        }
+
+        $sqlPrefix = "INSERT INTO tbl_payroll_details (summary_id, cc_id, department_id, department_name, manning, overtime, gross_income,
+                 sss, sss_mpf, phic, hdmf, additional_hdmf, wtax,
+                 sss_cal_loan_total, hdmf_cal_loan_total, other_loan_deductions,
+                 total_deductions, net_pay,
+                 sss_ec_share, sss_er_share, sss_mpf_er, phic_er_share, hdmf_er_share) VALUES ";
+        $rowPlaceholder = '(' . implode(',', array_fill(0, 23, '?')) . ')';
+
+        foreach (array_chunk($data, self::PAYROLL_DETAIL_INSERT_CHUNK) as $chunk) {
+            $sql = $sqlPrefix . implode(',', array_fill(0, count($chunk), $rowPlaceholder));
+            $params = [];
+            foreach ($chunk as $row) {
+                foreach ($this->bindTuplePayrollDetail($row, $summaryId) as $v) {
+                    $params[] = $v;
+                }
+            }
+            $conn->prepare($sql)->execute($params);
+        }
+    }
+
+    /**
+     * @param list<array{0:int,1:int,2:int,3:string,4:float}> $rows
+     */
+    private function insertPayrollAdjustmentsBatched(PDO $conn, array $rows): void
+    {
+        if ($rows === []) {
+            return;
+        }
+
+        $sqlPrefix = 'INSERT INTO tbl_payroll_adjustments (summary_id, ec_id, cat_item_id, description, amount) VALUES ';
+        $rowPlaceholder = '(' . implode(',', array_fill(0, 5, '?')) . ')';
+
+        foreach (array_chunk($rows, self::PAYROLL_ADJUSTMENT_INSERT_CHUNK) as $chunk) {
+            $sql = $sqlPrefix . implode(',', array_fill(0, count($chunk), $rowPlaceholder));
+            $params = [];
+            foreach ($chunk as $tuple) {
+                array_push($params, ...$tuple);
+            }
+            $conn->prepare($sql)->execute($params);
         }
     }
 
@@ -306,11 +534,11 @@ class PayrollUpload extends Database
      * Resolution chain per deduction line (cat_item_id lookup):
      *   1. UPPER(reference_key)  exact match
      *   2. UPPER(account_name)   exact match  (reference_key is optional)
-     *   3. UPPER(item label)     exact match  (pre-mapped name: China Bank, LBR, Tendopay…)
+     *   3. UPPER(item label)     exact match  (pre-mapped name: China Bank, LBR, Tendopay�)
      *   4. UPPER(mapAdjustmentName(raw)) exact match
      *
      * If none of the four strategies resolves the cat_item_id, the WHOLE
-     * submission is rolled back — we never silently drop deduction records.
+     * submission is rolled back � we never silently drop deduction records.
      *
      * Employee codes not found in tbl_employee_codes are still tracked and
      * reported, but they also cause an error (no silent skipping).
@@ -324,15 +552,10 @@ class PayrollUpload extends Database
         $ecMap  = $this->buildEcIdMap($conn);
         $catMap = $this->buildCatItemMap($conn);   // now indexed by ref_key AND account_name
 
-        $adjSql = "INSERT INTO tbl_payroll_adjustments
-                       (summary_id, ec_id, cat_item_id, description, amount)
-                   VALUES
-                       (:summary_id, :ec_id, :cat_item_id, :description, :amount)";
-        $aStmt = $conn->prepare($adjSql);
-
         $saved       = 0;
         $skippedEmp  = [];
-        $unresolved  = [];   // items that could not be matched — causes rollback
+        $unresolved  = [];   // items that could not be matched � causes rollback
+        $insertRows  = [];   // resolved rows for batched INSERT
 
         foreach ($deductions as $employee) {
             $empCode  = trim((string)($employee['employee_id'] ?? ''));
@@ -341,7 +564,7 @@ class PayrollUpload extends Database
 
             if ($ecId === null) {
                 $skippedEmp[$empCode] = ($skippedEmp[$empCode] ?? 0) + count($empItems);
-                // Employee not in tbl_employee_codes → unresolvable, will fail
+                // Employee not in tbl_employee_codes ? unresolvable, will fail
                 $unresolved[] = "Employee code '{$empCode}' not found in tbl_employee_codes "
                               . "(affects " . count($empItems) . " deduction line(s)).";
                 continue;
@@ -351,15 +574,15 @@ class PayrollUpload extends Database
                 $adjName = trim((string)($item['adjustment_name'] ?? ''));
                 $label   = trim((string)($item['label']           ?? ''));
 
-                // ── Strategy 1: raw adjustment name → reference_key or account_name
+                // -- Strategy 1: raw adjustment name ? reference_key or account_name
                 $catItemId = $catMap[strtoupper($adjName)] ?? null;
 
-                // ── Strategy 2: label (pre-mapped: China Bank, LBR, Tendopay…)
+                // -- Strategy 2: label (pre-mapped: China Bank, LBR, Tendopay�)
                 if ($catItemId === null && $label !== '') {
                     $catItemId = $catMap[strtoupper($label)] ?? null;
                 }
 
-                // ── Strategy 3: apply fallback mapper then look up account_name
+                // -- Strategy 3: apply fallback mapper then look up account_name
                 if ($catItemId === null) {
                     $mapped    = $this->mapAdjustmentName($adjName);
                     $catItemId = $catMap[strtoupper($mapped)] ?? null;
@@ -368,30 +591,26 @@ class PayrollUpload extends Database
                 if ($catItemId === null) {
                     $unresolved[] = "Cannot resolve GL account for '{$adjName}'"
                                   . ($label !== '' ? " (label: {$label})" : '')
-                                  . " — employee {$empCode}. "
+                                  . " � employee {$empCode}. "
                                   . "Set reference_key, account_name, or assignment in GL Accounts maintenance.";
                     continue;
                 }
 
-                $aStmt->bindValue(':summary_id',  $summaryId,   PDO::PARAM_INT);
-                $aStmt->bindValue(':ec_id',        $ecId,        PDO::PARAM_INT);
-                $aStmt->bindValue(':cat_item_id',  $catItemId,   PDO::PARAM_INT);
-                $aStmt->bindValue(':description',  $adjName);
-                $aStmt->bindValue(':amount',       (float)$item['amount']);
-                $aStmt->execute();
+                $insertRows[] = [$summaryId, $ecId, $catItemId, $adjName, (float)$item['amount']];
                 $saved++;
             }
         }
 
         // Any unresolved item fails the whole transaction
         if (!empty($unresolved)) {
-            $preview = implode("\n", array_slice($unresolved, 0, 15));
-            $extra   = count($unresolved) > 15 ? "\n…and " . (count($unresolved) - 15) . " more." : '';
-            throw new \RuntimeException(
-                "Deduction register has " . count($unresolved) . " unresolvable item(s):\n"
-                . $preview . $extra
+            $n = count($unresolved);
+            throw new PayrollSaveBlockedException(
+                "Deduction register: {$n} line(s) need GL Accounts or Employee Code maintenance.",
+                $unresolved
             );
         }
+
+        $this->insertPayrollAdjustmentsBatched($conn, $insertRows);
 
         return [
             'saved'       => $saved,
@@ -402,11 +621,15 @@ class PayrollUpload extends Database
     }
 
     /**
-     * Build payroll_code → ec_id lookup.
+     * Build payroll_code ? ec_id lookup.
      * Checks vendor_code, customer_code, and empid (via HR join).
      */
     private function buildEcIdMap(PDO $conn): array
     {
+        if (self::$cacheAdjustmentEcMap !== null) {
+            return self::$cacheAdjustmentEcMap;
+        }
+
         $stmt = $conn->query(
             "SELECT ec.ec_id, ec.vendor_code, ec.customer_code, e.empid
                FROM tbl_employee_codes ec
@@ -423,31 +646,37 @@ class PayrollUpload extends Database
                 }
             }
         }
+
+        self::$cacheAdjustmentEcMap = $map;
+
         return $map;
     }
 
     /**
      * Build a multi-key lookup: cat_item_id can be found by ANY of:
-     *   • UPPER(reference_key)   — primary key (explicit mapping)
-     *   • UPPER(account_name)    — fallback (reference_key is OPTIONAL)
-     *   • UPPER(assignment)      — tertiary fallback (if meaningful)
+     *   � UPPER(reference_key)   � primary key (explicit mapping)
+     *   � UPPER(account_name)    � fallback (reference_key is OPTIONAL)
+     *   � UPPER(assignment)      � tertiary fallback (if meaningful)
      *
-     * reference_key IS NOT required — the WHERE clause no longer filters it out.
+     * reference_key IS NOT required � the WHERE clause no longer filters it out.
      */
     private function buildCatItemMap(PDO $conn): array
     {
+        if (self::$cacheAdjustmentCatMap !== null) {
+            return self::$cacheAdjustmentCatMap;
+        }
+
         $stmt = $conn->query(
-            "SELECT ci.cat_item_id,
-                    ga.reference_key,
-                    ga.account_name,
-                    ga.assignment
-               FROM tbl_category_items ci
-               INNER JOIN tbl_gl_accounts ga ON ga.account_id = ci.account_id
-              WHERE ga.account_status = 1
-                AND ci.cat_item_status = 1"
+            "SELECT cat_item_id,
+                    reference_key,
+                    account_name,
+                    assignment
+               FROM vw_category_item_gl
+              WHERE account_status = 1
+                AND cat_item_status = 1"
         );
 
-        // Assignment values that are generic SAP type codes — not useful as keys
+        // Assignment values that are generic SAP type codes � not useful as keys
         $skipAssign = ['S', 'D', 'K', 'CUSTOMER', 'VENDOR', 'COST CENTER',
                        'PROFIT CENTER', 'GL ACCOUNT', 'GL', ''];
 
@@ -461,22 +690,25 @@ class PayrollUpload extends Database
                 $map[$rk] = $catItemId;
             }
 
-            // 2. account_name (fallback — covers cases with no reference_key)
+            // 2. account_name (fallback � covers cases with no reference_key)
             $an = strtoupper(trim((string)($row['account_name'] ?? '')));
             if ($an !== '' && !isset($map[$an])) {
                 $map[$an] = $catItemId;
             }
 
-            // 3. assignment (tertiary — only if it's a meaningful specific value)
+            // 3. assignment (tertiary � only if it's a meaningful specific value)
             $as = strtoupper(trim((string)($row['assignment'] ?? '')));
             if ($as !== '' && !in_array($as, $skipAssign, true) && !isset($map[$as])) {
                 $map[$as] = $catItemId;
             }
         }
+
+        self::$cacheAdjustmentCatMap = $map;
+
         return $map;
     }
 
-    // ── Private helpers ─────────────────────────────────────────────────────
+    // -- Private helpers -----------------------------------------------------
 
     /**
      * Load all cost centers for a company into a lookup that can resolve
@@ -484,6 +716,10 @@ class PayrollUpload extends Database
      */
     private function loadCostCenterMap(int $companyCodeId): array
     {
+        if (isset(self::$cacheCostCenterMapByCompany[$companyCodeId])) {
+            return self::$cacheCostCenterMapByCompany[$companyCodeId];
+        }
+
         $conn = $this->connect();
         $stmt = $conn->prepare(
             "SELECT cc_id, cost_center, department, store_name, department_id
@@ -533,6 +769,8 @@ class PayrollUpload extends Database
             }
         }
 
+        self::$cacheCostCenterMapByCompany[$companyCodeId] = $lookup;
+
         return $lookup;
     }
 
@@ -571,12 +809,12 @@ class PayrollUpload extends Database
 
     private function resolveCompanyCodeId(string $companyHeader): int
     {
-        $conn = $this->connect();
-        $stmt = $conn->prepare(
-            "SELECT code_id, company_code, company_name FROM tbl_company_code"
-        );
-        $stmt->execute();
-        $rows   = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (self::$cacheCompanyCodeRows === null) {
+            $conn = $this->connect();
+            $stmt = $conn->query('SELECT code_id, company_code, company_name FROM tbl_company_code');
+            self::$cacheCompanyCodeRows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        }
+        $rows   = self::$cacheCompanyCodeRows;
         $needle = $this->normalize($companyHeader);
 
         foreach ($rows as $row) {
@@ -627,7 +865,7 @@ class PayrollUpload extends Database
         return (float)$clean;
     }
 
-    // ── DEDUCTION REGISTER (Sheet 2) ────────────────────────────────────────
+    // -- DEDUCTION REGISTER (Sheet 2) ----------------------------------------
 
     /**
      * Parse sheet index 1 (DEDUCTIONS REGISTER).
@@ -639,12 +877,21 @@ class PayrollUpload extends Database
      *   { type_label, adjustment_name, amount }
      *
      * Mapping rules applied here:
-     *   - Adjustment Type "External Loan"  → type_label "Pay Item"
-     *   - Adjustment Name starts with "ATD" → replace "ATD" prefix with "LBR"
+     *   - Adjustment Type "External Loan"  ? type_label "Pay Item"
+     *   - Adjustment Name starts with "ATD" ? replace "ATD" prefix with "LBR"
      *   - All other types kept as-is
      */
     public function parseDeductionRegister(string $filePath): array
     {
+        $ext = ap_payroll_spreadsheet_extension($filePath, null);
+        if (!ap_payroll_can_read_spreadsheet($filePath, $ext)) {
+            return ['status' => 'error', 'message' => ap_payroll_spreadsheet_read_error_message($ext)];
+        }
+
+        if ($ext === 'xlsx' && !ap_payroll_zip_ready_for_spreadsheet($filePath, $ext)) {
+            return $this->parseDeductionRegisterWithSimpleXlsx($filePath);
+        }
+
         try {
             $spreadsheet = IOFactory::load($filePath);
 
@@ -657,7 +904,7 @@ class PayrollUpload extends Database
 
             // Build lookup maps once before walking rows
             $nameMap = $this->buildEmployeeNameMap();
-            $glMap   = $this->buildGlAccountMap();     // reference_key → account_name
+            $glMap   = $this->buildGlAccountMap();     // reference_key ? account_name
 
             $employees = []; // keyed by employee_id during build
             $order     = []; // preserve insertion order
@@ -673,7 +920,7 @@ class PayrollUpload extends Database
                 $adjName = trim((string)$sheet->getCell('D' . $row)->getFormattedValue());
                 $amount  = $this->numericCell($sheet, 'F', $row);
 
-                // Priority: GL account_name → fallback mappers
+                // Priority: GL account_name ? fallback mappers
                 $glKey     = strtoupper($adjName);
                 $typeLabel = isset($glMap[$glKey])
                     ? $glMap[$glKey]                          // GL account_name wins
@@ -695,7 +942,7 @@ class PayrollUpload extends Database
 
                 $employees[$empId]['total_deductions'] += $amount;
                 $employees[$empId]['deductions'][]      = [
-                    'label'           => $typeLabel,   // resolved: GL name → fallback mapper
+                    'label'           => $typeLabel,   // resolved: GL name ? fallback mapper
                     'adjustment_name' => $adjDisplay,  // raw column D (for reference)
                     'from_gl'         => isset($glMap[$glKey]), // true if GL account matched
                     'amount'          => $amount,
@@ -711,9 +958,70 @@ class PayrollUpload extends Database
         }
     }
 
+    private function parseDeductionRegisterWithSimpleXlsx(string $filePath): array
+    {
+        $xlsx = SimpleXLSX::parseFile($filePath);
+        if (!$xlsx) {
+            return ['status' => 'error', 'message' => 'Deduction parse failed: ' . SimpleXLSX::parseError()];
+        }
+
+        if ($xlsx->sheetsCount() < 2) {
+            return ['status' => 'error', 'message' => 'Deduction Register sheet not found.'];
+        }
+
+        $rows   = $xlsx->rows(1);
+        $maxRow = count($rows);
+
+        $nameMap = $this->buildEmployeeNameMap();
+        $glMap   = $this->buildGlAccountMap();
+
+        $employees = [];
+        $order     = [];
+
+        for ($row = 7; $row <= $maxRow; $row++) {
+            $empId = $this->sxCell($rows, $row, 'A');
+
+            if ($empId === '' || strtoupper($empId) === 'GRAND TOTAL') {
+                break;
+            }
+
+            $adjName = $this->sxCell($rows, $row, 'D');
+            $amount  = $this->sxNumeric($rows, $row, 'F');
+
+            $glKey     = strtoupper($adjName);
+            $typeLabel = isset($glMap[$glKey])
+                ? $glMap[$glKey]
+                : $this->mapAdjustmentName($adjName);
+
+            $adjDisplay = $adjName;
+
+            if (!isset($employees[$empId])) {
+                $employees[$empId] = [
+                    'employee_id'      => $empId,
+                    'employee_name'    => $nameMap[$empId] ?? '',
+                    'total_deductions' => 0.0,
+                    'deductions'       => [],
+                ];
+                $order[] = $empId;
+            }
+
+            $employees[$empId]['total_deductions'] += $amount;
+            $employees[$empId]['deductions'][]      = [
+                'label'           => $typeLabel,
+                'adjustment_name' => $adjDisplay,
+                'from_gl'         => isset($glMap[$glKey]),
+                'amount'          => $amount,
+            ];
+        }
+
+        $data = array_map(fn($id) => $employees[$id], $order);
+
+        return ['status' => 'success', 'data' => $data];
+    }
+
     /**
      * Map adjustment type (column C) to a display label.
-     * "External Loan" → "Pay Item"; all others kept as-is.
+     * "External Loan" ? "Pay Item"; all others kept as-is.
      */
     private function mapAdjustmentType(string $type): string
     {
@@ -726,9 +1034,9 @@ class PayrollUpload extends Database
     /**
      * Fallback name mapper applied when no GL-account label is found.
      *
-     *   ATD → LBR         (e.g. "ATD 085"  → "LBR 085")
-     *   TP  → Tendopay    (e.g. "TP63"     → "Tendopay 63")
-     *   CBS → China Bank  (e.g. "CBS LOAN" → "China Bank")
+     *   ATD ? LBR         (e.g. "ATD 085"  ? "LBR 085")
+     *   TP  ? Tendopay    (e.g. "TP63"     ? "Tendopay 63")
+     *   CBS ? China Bank  (e.g. "CBS LOAN" ? "China Bank")
      */
     /**
      * Map raw deduction-register adjustment names to their exact GL account_name
@@ -742,46 +1050,50 @@ class PayrollUpload extends Database
     {
         $up = strtoupper(trim($name));
 
-        // ATD-prefixed codes → LBR (GL account_name: "LBR")
+        // ATD-prefixed codes ? LBR (GL account_name: "LBR")
         if (str_starts_with($up, 'ATD')) return 'LBR';
 
-        // TP followed by digits → TENDO PAY (GL account_name: "TENDO PAY")
+        // TP followed by digits ? TENDO PAY (GL account_name: "TENDO PAY")
         if (preg_match('/^TP\d+$/i', $name)) return 'TENDO PAY';
 
-        // CBS-prefixed codes → CHINABANK EE LOAN (GL account_name: "CHINABANK EE LOAN")
+        // CBS-prefixed codes ? CHINABANK EE LOAN (GL account_name: "CHINABANK EE LOAN")
         if (str_starts_with($up, 'CBS')) return 'CHINABANK EE LOAN';
 
-        // PAYITEM followed by optional digits → PAY ITEM (GL account_name: "PAY ITEM")
+        // PAYITEM followed by optional digits ? PAY ITEM (GL account_name: "PAY ITEM")
         if (preg_match('/^PAYITEM\d*$/i', $name)) return 'PAY ITEM';
 
-        // VALE followed by digits → VALE (GL account_name: "VALE")
+        // VALE followed by digits ? VALE (GL account_name: "VALE")
         if (preg_match('/^VALE\d+$/i', $name)) return 'VALE';
 
-        // HDMF Additional / Addl / Add'l → HDMF PREMIUM (GL account_name: "HDMF PREMIUM")
+        // HDMF Additional / Addl / Add'l ? HDMF PREMIUM (GL account_name: "HDMF PREMIUM")
         if (preg_match('/^HDMF\s*(ADDITIONAL|ADD\'?L|ADDL)/i', $name)) return 'HDMF PREMIUM';
 
         return $name;
     }
 
     /**
-     * Load code → full_name from vw_employee_codes.
+     * Load code ? full_name from vw_employee_codes.
      *
      * The Excel payroll ID (e.g. "CBK00013") can be stored in ANY of three
      * fields depending on the company's setup, so we index all of them:
-     *   • empid         – HR system employee ID (most likely match)
-     *   • vendor_code   – AP payroll code
-     *   • customer_code – AR payroll code
+     *   � empid         � HR system employee ID (most likely match)
+     *   � vendor_code   � AP payroll code
+     *   � customer_code � AR payroll code
      *
      * We also query tbl_employeelist directly as a fallback so that
      * employees not yet linked in tbl_employee_codes can still be resolved.
      */
     private function buildEmployeeNameMap(): array
     {
+        if (self::$cacheEmployeeNameMap !== null) {
+            return self::$cacheEmployeeNameMap;
+        }
+
         $map = [];
         try {
             $conn = $this->connect();
 
-            // Primary: view that joins tbl_employee_codes ↔ tbl_employeelist
+            // Primary: view that joins tbl_employee_codes ? tbl_employeelist
             $stmt = $conn->query(
                 "SELECT empid, vendor_code, customer_code, full_name
                    FROM vw_employee_codes"
@@ -817,23 +1129,29 @@ class PayrollUpload extends Database
         } catch (Throwable $e) {
             // best-effort; don't fail the parse
         }
+
+        self::$cacheEmployeeNameMap = $map;
+
         return $map;
     }
 
     /**
-     * Load reference_key → account_name from tbl_gl_accounts.
+     * Load reference_key ? account_name from tbl_gl_accounts.
      * Keys are stored upper-cased for case-insensitive matching.
      */
     private function buildGlAccountMap(): array
     {
+        if (self::$cacheGlAccountRefMap !== null) {
+            return self::$cacheGlAccountRefMap;
+        }
+
         try {
             $conn = $this->connect();
             $stmt = $conn->query(
                 "SELECT reference_key, account_name
-                   FROM tbl_gl_accounts
+                   FROM vw_gl_accounts_active
                   WHERE reference_key IS NOT NULL
-                    AND TRIM(reference_key) != ''
-                    AND account_status = 1"
+                    AND TRIM(reference_key) != ''"
             );
 
             $map = [];
@@ -841,9 +1159,13 @@ class PayrollUpload extends Database
                 $key       = strtoupper(trim((string)$row['reference_key']));
                 $map[$key] = trim((string)$row['account_name']);
             }
+            self::$cacheGlAccountRefMap = $map;
+
             return $map;
         } catch (Throwable $e) {
-            return []; // best-effort
+            self::$cacheGlAccountRefMap = [];
+
+            return [];
         }
     }
 
@@ -907,6 +1229,10 @@ class PayrollUpload extends Database
      */
     private function loadDepartmentFlatList(): array
     {
+        if (self::$cacheDepartmentFlatList !== null) {
+            return self::$cacheDepartmentFlatList;
+        }
+
         try {
             $conn = $this->connect();
             $stmt = $conn->query(
@@ -915,9 +1241,12 @@ class PayrollUpload extends Database
                    INNER JOIN db_appraisal.tbl_department cd ON d.central_dept_id = cd.id"
             );
 
-            return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            self::$cacheDepartmentFlatList = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            return self::$cacheDepartmentFlatList;
         } catch (Throwable $e) {
             error_log('[PayrollUpload::loadDepartmentFlatList] ' . $e->getMessage());
+            self::$cacheDepartmentFlatList = [];
 
             return [];
         }
@@ -1031,17 +1360,16 @@ class PayrollUpload extends Database
             $conn = $this->connect();
             $placeholders = implode(',', array_fill(0, count($ids), '?'));
             $stmt         = $conn->prepare(
-                "SELECT ps.summary_id,
-                        ps.month_period,
-                        ps.period_cover,
-                        ps.payroll_classification,
-                        ps.run_type,
-                        ps.uploaded_at,
-                        cc.company_name,
-                        cc.company_code
-                   FROM tbl_payroll_summary ps
-                   LEFT JOIN tbl_company_code cc ON cc.code_id = ps.company_code_id
-                  WHERE ps.summary_id IN ({$placeholders})"
+                "SELECT summary_id,
+                        month_period,
+                        period_cover,
+                        payroll_classification,
+                        run_type,
+                        uploaded_at,
+                        company_name,
+                        company_code
+                   FROM vw_payroll_summary
+                  WHERE summary_id IN ({$placeholders})"
             );
             $stmt->execute($ids);
             $byId = [];

@@ -7,20 +7,35 @@ class PayrollDetails extends Database
     {
         $conn = $this->connect();
         $stmt = $conn->prepare(
-            "SELECT pd.*,
-                    vw.cost_center,
-                    COALESCE(
-                        NULLIF(TRIM(vw.department), ''),
-                        apd.department,
-                        NULLIF(TRIM(pd.department_name), ''),
-                        ''
-                    ) AS department
-               FROM tbl_payroll_details pd
-               LEFT JOIN vw_cost_center vw ON vw.cc_id = pd.cc_id
-               LEFT JOIN tbl_department pd_dep ON pd_dep.department_id = pd.department_id
-               LEFT JOIN db_appraisal.tbl_department apd ON apd.id = pd_dep.central_dept_id
-              WHERE pd.summary_id = :sid
-              ORDER BY pd.detail_id ASC"
+            "SELECT detail_id,
+                    summary_id,
+                    cc_id,
+                    department_id,
+                    department_name,
+                    manning,
+                    overtime,
+                    gross_income,
+                    sss,
+                    sss_mpf,
+                    phic,
+                    hdmf,
+                    additional_hdmf,
+                    wtax,
+                    sss_cal_loan_total,
+                    hdmf_cal_loan_total,
+                    other_loan_deductions,
+                    total_deductions,
+                    net_pay,
+                    sss_ec_share,
+                    sss_er_share,
+                    sss_mpf_er,
+                    phic_er_share,
+                    hdmf_er_share,
+                    cost_center,
+                    department_resolved AS department
+               FROM vw_payroll_details_enriched
+              WHERE summary_id = :sid
+              ORDER BY detail_id ASC"
         );
         $stmt->bindValue(':sid', $summaryId, PDO::PARAM_INT);
         $stmt->execute();
